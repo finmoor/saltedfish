@@ -257,7 +257,7 @@ contenteditable 编辑根未显式写 role 时按 `textbox` 处理，可用 `loc
 
 不要只凭错误码判断能否重试。同一错误可因发生阶段不同具有不同 `outcome`。批次中某一步未派发，不代表整批未执行；已完成步骤保留。
 
-典型派发前拒绝包括：`EXTENSION_UPDATE_REQUIRED`、`ADMIN_PAGE_PROTECTED`、`TAB_OUTSIDE_GROUP`、`WINDOW_BUSY`、`TAB_BUSY`、`NO_VIEWPORT`、参数或定位错误，以及业务命令发出前的 `CANCELLED`、`DEADLINE_EXCEEDED`、`PROFILE_OFFLINE`、`CONNECTION_CHANGED`、`OPERATION_JOURNAL_FAILED`。
+典型派发前拒绝包括：`EXTENSION_UPDATE_REQUIRED`、`ADMIN_PAGE_PROTECTED`、`TAB_OUTSIDE_GROUP`、`WINDOW_BUSY`、`TAB_BUSY`、`NO_VIEWPORT`、参数或定位错误，以及业务命令发出前的 `CANCELLED`、`DEADLINE_EXCEEDED`、`PROFILE_OFFLINE`、`CONNECTION_CHANGED`、`OPERATION_JOURNAL_FAILED`、`DEBUGGER_CONFLICT`。
 
 `RESULT_UNKNOWN`、`OPERATION_PENDING` 拒绝的是本次新调用，按 `not_dispatched` 返回；旧操作的保护仍在，不因新调用被拒绝而解除。`NAVIGATION_FAILED` 只有能证明失败导航没有经过重定向时才按未派发处理；证据不足仍为 `unknown`。
 
@@ -653,6 +653,8 @@ Agent 的文件访问许可应由它自己的 harness 管理。SaltedFish 不另
 | `disconnected` | 其他连接断开 |
 
 原因仅保留在服务内存，重连后清除；服务重启不知道原因时不补猜。用户主动取消调试默认保持暂停。扩展可选择取消后约 1 分钟自动恢复，默认关闭；Service Worker 休眠时由周期 alarm 检查。
+
+刚连上调试（开始 attach 后 1 秒内）就被 Chrome 以 `canceled_by_user` 断开的，不算用户取消：这是同一个 Chrome 里另一份同名、扩展 ID 不同的 SaltedFish 挂着调试提示条，Chrome 断开了后连上的一方。扩展不暂停，这次命令返回 `DEBUGGER_CONFLICT`（未派发），服务在消息末尾补上同机在线、扩展 ID 不同的配置名。`chrome_profiles` 对这样的配置带 `extensionConflict`，管理页的浏览器卡片显示同样的提示。解决办法是让这个 Chrome 的所有配置都从同一个文件夹加载扩展：移除一边的扩展，对它的离线卡片点“重新连接”拿配对码，再从另一边的文件夹加载；名称、授权和记录保持。只比服务所在电脑上的浏览器（`sameMachine`）；扩展 0.3.32 及更早不报扩展 ID，认不出时不提示。
 
 多个 Chrome 配置共用解压扩展目录时，文件可能已更新但后台仍运行旧代码。后台启动发现版本不一致会尝试自动重载一次；仍不一致时 `chrome_profiles.extensionReload` 说明文件与代码版本。此时请用户在 `chrome://extensions` 重新加载 SaltedFish，不是再次下载更新；名称、配对保持。缺能力的调用仍拒绝，不执行页面动作。
 

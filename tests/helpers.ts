@@ -46,7 +46,7 @@ export async function unifiedFixture(){
 // 需要验证服务端也持有密钥时传 verifyServer。
 // 假扩展声明真扩展的全部能力（src/shared.ts），只去掉三项有意缺省的：dialog-control 会让每条写命令登记弹窗控制者（需要的用例自己加）；activity 只是声明、没有消费方；tab-groups 要真的 Chrome 才有意义。
 export const FAKE_CAPABILITIES: string[] = EXTENSION_CAPABILITIES.filter(name => name !== CAPABILITY.dialogControl && name !== CAPABILITY.activity && name !== CAPABILITY.tabGroupsV1);
-export async function fakeProfile(config: Config, label: string, handler?: (command: WireCommand) => Promise<unknown> | unknown, id = randomUUID(), options: { verifyServer?: boolean; capabilities?: string[];pairing?:{pairingId:string;token:string};userAgent?:string;version?:string;codeVersion?:string } = {}) {
+export async function fakeProfile(config: Config, label: string, handler?: (command: WireCommand) => Promise<unknown> | unknown, id = randomUUID(), options: { verifyServer?: boolean; capabilities?: string[];pairing?:{pairingId:string;token:string};userAgent?:string;version?:string;codeVersion?:string;extensionId?:string } = {}) {
   let pairing=options.pairing;
   if(!pairing&&(config.directConnections===true||config.network)){
     const response=await fetch(serviceInternalUrl(config)+'/browser-pairings',{method:'POST',headers:{authorization:'Bearer '+config.token,'content-type':'application/json'},body:JSON.stringify({label,profileId:id})});
@@ -63,7 +63,7 @@ export async function fakeProfile(config: Config, label: string, handler?: (comm
   const serverNonce = String(challenge.nonce);
   if (options.verifyServer && challenge.proof !== bridgeProof(token, 'server', clientNonce, serverNonce)) { socket.close(); return { id, socket, handshake: { type: 'rejected', message: '服务端证明与本地密钥不符。' } as JsonObject }; }
   const ready = once(socket, 'message');
-  socket.send(JSON.stringify({ type: 'auth', proof: bridgeProof(token, 'client', clientNonce, serverNonce, id, instanceId), profile: { id, label, instanceId, version: options.version ?? 'test', ...(options.codeVersion ? { codeVersion: options.codeVersion } : {}), userAgent: options.userAgent ?? 'test', capabilities: options.capabilities ?? FAKE_CAPABILITIES } }));
+  socket.send(JSON.stringify({ type: 'auth', proof: bridgeProof(token, 'client', clientNonce, serverNonce, id, instanceId), profile: { id, label, instanceId, version: options.version ?? 'test', ...(options.codeVersion ? { codeVersion: options.codeVersion } : {}), ...(options.extensionId ? { extensionId: options.extensionId } : {}), userAgent: options.userAgent ?? 'test', capabilities: options.capabilities ?? FAKE_CAPABILITIES } }));
   const [message] = await ready;
   const handshake = JSON.parse(String(message)) as JsonObject;
   if (handshake.type !== 'ready') return { id, socket, handshake };

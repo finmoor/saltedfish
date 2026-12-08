@@ -15,14 +15,23 @@ const tabs = new Map<number, any>();
 const sent: { tabId: number; method: string }[] = [];
 const detachListeners: ((source: { tabId?: number }, reason: string) => void)[] = [];
 let attachCalls = 0, detachCalls = 0, failEnable = false, blockGet: Promise<void> | undefined;
+// 同名不同 ID 的另一份扩展挂着提示条：Chrome 让 attach 成功，随即断开这次调试、报 canceled_by_user，之后的命令都说没连着。
+// 真 Chrome 里事件先到；这里故意让事件晚于命令的失败到，验证执行器会等事件来了再判断。
+let conflictOnAttach = false;
+const severed = new Set<number>();
 const list = <T>(target: T[]) => ({ addListener: (l: T) => { target.push(l); }, removeListener: () => {} });
 (globalThis as any).chrome = {
   runtime: { getURL: (p: string) => `chrome-extension://${'e'.repeat(32)}/${p.replace(/^\//, '')}` },
   debugger: {
     onDetach: list(detachListeners), onEvent: list<any>([]),
-    attach: async () => { attachCalls++; }, detach: async () => { detachCalls++; },
+    attach: async (target: { tabId: number }) => {
+      attachCalls++; severed.delete(target.tabId);
+      if (conflictOnAttach) { severed.add(target.tabId); setTimeout(() => detachListeners.forEach(l => l({ tabId: target.tabId }, 'canceled_by_user')), 30); }
+    },
+    detach: async (target: { tabId: number }) => { detachCalls++; if (severed.has(target.tabId)) throw new Error(`Debugger is not attached to the tab with id: ${target.tabId}.`); },
     async sendCommand(target: { tabId: number }, method: string) {
       sent.push({ tabId: target.tabId, method });
+      if (severed.has(target.tabId)) throw new Error(`Debugger is not attached to the tab with id: ${target.tabId}.`);
       if (method === 'Runtime.enable' && failEnable) throw new Error('enable failed');
       return method === 'Runtime.evaluate' ? { result: { value: 1 } } : {};
     },
@@ -36,8 +45,8 @@ const list = <T>(target: T[]) => ({ addListener: (l: T) => { target.push(l); }, 
   downloads: { onChanged: list<any>([]), onCreated: list<any>([]) },
 };
 const executor = await import('../extension/executor.js');
-const emitted: string[] = [];
-executor.attachEvents(method => { emitted.push(method); });
+const emitted: string[] = [], events: { method: string; params: JsonObject }[] = [];
+executor.attachEvents((method, params) => { emitted.push(method); events.push({ method, params }); });
 executor.setAdminOrigins(ADMIN);
 const deadline = () => Date.now() + 5000;
 let nextTab = 10;
@@ -58,6 +67,32 @@ test('U10：程序发起的 detach，事件晚到超过 1 秒也不算用户取�
   // 从未请求过 detach 的标签页
   emitted.length = 0; fireDetach(openTab());
   assert.deepEqual(emitted.filter(m => m === 'bridge.userPaused').length, 1);
+});
+
+test('U10b：连上很久以后才来的 canceled_by_user 是用户点了取消，照常暂停', async () => {
+  const tabId = openTab();
+  await executor.execute('page.evaluate', { tabId, expression: '1' }, deadline());
+  emitted.length = 0;
+  const realNow = Date.now; Date.now = () => realNow() + 5000;
+  try { fireDetach(tabId); } finally { Date.now = realNow; }
+  assert.equal(emitted.filter(m => m === 'bridge.userPaused').length, 1);
+});
+
+test('U10c：刚连上就被 Chrome 断开（同名扩展的提示条冲突）不暂停，这次命令报 DEBUGGER_CONFLICT、未派发；之后照常重连', async () => {
+  const tabId = openTab(); emitted.length = 0; events.length = 0; conflictOnAttach = true;
+  try {
+    await assert.rejects(executor.execute('page.evaluate', { tabId, expression: '1' }, deadline()), (e: unknown) => {
+      const info = errorInfo(e); assert.equal(info.code, 'DEBUGGER_CONFLICT'); assert.equal(info.outcome, 'not_dispatched');
+      assert.match(info.message, /同一个文件夹加载/); return true;
+    });
+    assert.equal(emitted.includes('bridge.userPaused'), false, '冲突被当成了用户取消');
+    assert.deepEqual(events.find(e => e.method === 'debugger.detached')?.params, { reason: 'canceled_by_user', conflict: true });
+  } finally { conflictOnAttach = false; }
+  assert.equal(await executor.execute('page.evaluate', { tabId, expression: '1' }, deadline()), 1, '冲突解除后重新连上');
+  // 这次连上之后很久才来的取消还是用户取消。
+  const realNow = Date.now; Date.now = () => realNow() + 5000;
+  try { fireDetach(tabId); } finally { Date.now = realNow; }
+  assert.equal(emitted.filter(m => m === 'bridge.userPaused').length, 1);
 });
 
 test('U11：Runtime.enable 失败后不把标签页留在 attached 里，下一次调用重新初始化', async () => {

@@ -29,6 +29,13 @@ const attaching = new Map<number, Promise<void>>();
 // 程序发起的 detach：记请求时间，等 onDetach 事件消费；Chrome 对程序 detach 与用户取消都报 canceled_by_user，事件可能晚于返回很久。
 const expectedDetach = new Map<number, number>();
 const EXPECTED_DETACH_MS = 15000;
+// Chrome 的“正在调试此浏览器”提示条在所有窗口、所有配置里共用，按提示文字去重。另一份名字也叫 SaltedFish、扩展 ID 不同的扩展
+// （别的配置从另一个文件夹加载的、商店版）挂着提示条时，这边一连上，Chrome 就撤掉这边的提示条，报 canceled_by_user，和用户点“取消”分不出来。
+// 人来不及在连上的那一下点取消，所以连上后很快就来的取消算冲突：不暂停，这次命令报 DEBUGGER_CONFLICT。记的是开始 attach 的时间。
+const attachedAt = new Map<number, number>();
+const ATTACH_CONFLICT_MS = 1000;
+const conflicts = new Set<number>();
+const conflictError = () => new BrowserError('DEBUGGER_CONFLICT', 'Chrome 刚连上这个标签页的调试就断开了：这个 Chrome 里另一份同名、扩展 ID 不同的 SaltedFish 扩展正在调试（多半是别的 Chrome 配置从另一个文件夹加载的，或者是商店版），两边的调试提示条冲突，后连上的一方会被 Chrome 断开。这次没有执行，扩展也没有暂停。请用户让这个 Chrome 的所有配置都从同一个文件夹加载 SaltedFish：移除这个配置里的扩展，在管理页“浏览器”对它点“重新连接”拿配对码，再从那个文件夹加载。另一边的调试都断开后再试也能连上。', NOT_DISPATCHED);
 const contexts = new Map<number, Map<string, JsonObject>>();
 const childSessions = new Map<number, Set<string>>();
 const isolated = new IsolatedRuntime(send,tabId=>[...(contexts.get(tabId)?.values()||[])]);
@@ -128,8 +135,11 @@ export function attachEvents(callback: Emit): void {
     if (source.tabId === undefined) return;
     attached.delete(source.tabId); focusEmulated.delete(source.tabId); contexts.delete(source.tabId); childSessions.delete(source.tabId); dialogs.forget(source.tabId);isolated.forget(source.tabId);cursor.forget(source.tabId);forgetPointer(source.tabId);
     const requestedAt = expectedDetach.get(source.tabId), intentional = requestedAt !== undefined && Date.now() - requestedAt <= EXPECTED_DETACH_MS; expectedDetach.delete(source.tabId);
-    if (reason === 'canceled_by_user' && !intentional) { cancelOperations(); emit('bridge.userPaused', { reason }, source.tabId); }
-    emit('debugger.detached', { reason }, source.tabId);
+    const since = attachedAt.get(source.tabId); attachedAt.delete(source.tabId);
+    const canceled = reason === 'canceled_by_user' && !intentional, conflict = canceled && since !== undefined && Date.now() - since <= ATTACH_CONFLICT_MS;
+    if (conflict) conflicts.add(source.tabId);
+    else if (canceled) { cancelOperations(); emit('bridge.userPaused', { reason }, source.tabId); }
+    emit('debugger.detached', { reason, ...(conflict ? { conflict: true } : {}) }, source.tabId);
   });
   chrome.debugger.onEvent.addListener((source, method, parameters) => {
     if (source.tabId === undefined) return;
@@ -179,7 +189,7 @@ export function attachEvents(callback: Emit): void {
   });
   chrome.tabs.onRemoved.addListener((tabId, removeInfo) => {
     backgroundPopups.onRemoved(tabId, removeInfo?.windowId); openedTabs.onRemoved(tabId);
-    attached.delete(tabId); focusEmulated.delete(tabId); contexts.delete(tabId); childSessions.delete(tabId); dialogs.forget(tabId);isolated.forget(tabId);pageChanges.forget(tabId);adminTabs.delete(tabId);adminVisits.delete(tabId);cursor.forget(tabId);forgetPointer(tabId);
+    attached.delete(tabId); attachedAt.delete(tabId); conflicts.delete(tabId); focusEmulated.delete(tabId); contexts.delete(tabId); childSessions.delete(tabId); dialogs.forget(tabId);isolated.forget(tabId);pageChanges.forget(tabId);adminTabs.delete(tabId);adminVisits.delete(tabId);cursor.forget(tabId);forgetPointer(tabId);
     emit('tabs.removed', {}, tabId);
   });
   chrome.downloads.onChanged.addListener(delta => emit('downloads.changed', delta as unknown as JsonObject));
@@ -199,7 +209,7 @@ async function detachTab(tabId: number) {
   expectedDetach.set(tabId, Date.now());
   try { await chrome.debugger.detach({ tabId }); }
   catch (error) { expectedDetach.delete(tabId); throw error; } // 没有真的 detach，不会有事件来消费标记
-  finally { attached.delete(tabId); focusEmulated.delete(tabId); cursor.forget(tabId); forgetPointer(tabId); }
+  finally { attached.delete(tabId); attachedAt.delete(tabId); focusEmulated.delete(tabId); cursor.forget(tabId); forgetPointer(tabId); }
 }
 
 async function ensure(tabId: number) {
@@ -209,14 +219,19 @@ async function ensure(tabId: number) {
   if (attached.has(tabId)) return;
   const promise = (async () => {
     try {
+      conflicts.delete(tabId); attachedAt.set(tabId, Date.now());
       await chrome.debugger.attach({ tabId }, '1.3');
       attached.add(tabId);
       await send(tabId, 'Runtime.enable');
       await send(tabId, 'Page.enable');
       await send(tabId, 'Target.setAutoAttach', { autoAttach: true, waitForDebuggerOnStart: false, flatten: true });
     } catch (error) {
+      // 报“没连着”说明 Chrome 已经断开了这次调试，onDetach 事件可能还在路上：等它到了再看原因。自己先去 detach 的话，事件来时就认不出是刚连上就被断开的。
+      if (/not attached/i.test(failureText(error))) for (let i = 0; i < 20 && attached.has(tabId); i++) await sleep(25);
+      if (conflicts.delete(tabId)) throw conflictError();
       // 初始化没做完的标签页不能留在 attached 里，否则之后的 ensure 直接放行、没有执行上下文，一直报 STALE_CONTEXT。回滚并分离，下次重新初始化。
       const wasAttached = attached.has(tabId);
+      if (!wasAttached) attachedAt.delete(tabId);
       if (wasAttached) { await detachTab(tabId).catch(() => {}); contexts.delete(tabId); childSessions.delete(tabId); isolated.forget(tabId); }
       if (!wasAttached) throw new BrowserError('ATTACH_FAILED', `无法调试标签页 ${tabId}：${String(error)}。检查是否为 Chrome 受限页面，或被其他调试器占用。`,{phase:'precondition',outcome:'not_dispatched'});
       throw error;

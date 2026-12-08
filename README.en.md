@@ -89,6 +89,8 @@ saltedfish install
 1. **Load the extension.** Open `chrome://extensions`, turn on Developer mode, choose "Load unpacked", and pick the folder depending on where Chrome runs:
    - Chrome on this computer: the folder `install` printed. It is updated together with the service.
    - Chrome on another computer: the extension ZIP downloaded from the dashboard's 浏览器 (Browsers) page, which already carries the service address, or the ZIP for the same version from [Releases](https://github.com/finmoor/saltedfish/releases/latest). Unzip it into a folder that will stay put and pick that folder.
+
+   Pick the same folder in every profile of the same Chrome. A different folder gives the extension a different ID, and Chrome disconnects one of the two copies when both are debugging at once.
 2. **Pair it.** `saltedfish dashboard` opens the dashboard. On the 浏览器 (Browsers) page, create a pairing code (生成配对码), paste it into the extension and click 连接 (Connect). The code carries the service address, so there is nothing else to fill in.
 3. **Use it.** Start a new session in your agent and try a read-only request first:
 

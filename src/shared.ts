@@ -22,6 +22,8 @@ export interface ProfileInfo {
   account?: string;
   /** 浏览器和服务在同一台电脑：直连从本机地址进来，且浏览器的操作系统和服务一致。上传据此直接把本机路径交给 Chrome。 */
   sameMachine?: boolean;
+  /** 扩展 ID（扩展 0.3.33 起）。已解压的扩展按文件夹路径算，商店版另有一个。同一个 Chrome 里两份 ID 不同的 SaltedFish 同时调试会被 Chrome 互相断开，见 extensionConflict。 */
+  extensionId?: string;
 }
 
 export interface Target {

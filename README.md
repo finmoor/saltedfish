@@ -87,6 +87,8 @@ saltedfish install
 1. **装扩展**：在 `chrome://extensions` 开启“开发者模式”，点“加载已解压的扩展程序”，按 Chrome 在哪台电脑选文件夹：
    - Chrome 就在这台电脑上：选 `install` 打印的目录。服务升级时它跟着更新。
    - Chrome 在别的电脑上：用管理页“浏览器”里下载的扩展 ZIP（带着服务地址），或者 [Releases](https://github.com/finmoor/saltedfish/releases/latest) 里同版本的 ZIP，解压到以后不会挪动的文件夹再选它。
+
+   同一个 Chrome 的几个配置都选同一个文件夹。文件夹不同，扩展 ID 就不同，同时调试时 Chrome 会把其中一边断开。
 2. **配对**：`saltedfish dashboard` 打开管理页，在“浏览器”里生成配对码，粘贴到扩展里点“连接”。配对码里带着服务地址，不用另填。
 3. **开始用**：在 Agent 里新开一个会话，先发一句只读的试试：
 

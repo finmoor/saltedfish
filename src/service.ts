@@ -4,7 +4,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
 import type { Config } from './config.js';
 import { Broker, type CommandController, type Connection } from './broker.js';
-import { BrowserError, errorInfo, validationMessage, unknownResult, pageItems, hideAdminTabs, isProtectedUrl, isLocalFileUrl, LOCAL_FILE_URL_MESSAGE, hiddenTabTitle, CAPABILITY, NOT_DISPATCHED, type BrowserEvent, type JsonObject } from './shared.js';
+import { BrowserError, errorInfo, validationMessage, unknownResult, pageItems, hideAdminTabs, isProtectedUrl, isLocalFileUrl, LOCAL_FILE_URL_MESSAGE, hiddenTabTitle, CAPABILITY, NOT_DISPATCHED, type BrowserEvent, type JsonObject, type ProfileInfo } from './shared.js';
 import { ZodError } from 'zod';
 import { toolMap, functionBodyError } from './tools.js';
 import { StateStore } from './state-store.js';
@@ -141,8 +141,25 @@ export class BrowserService {
 
   agents(profileId?:string) { return this.presence.snapshot(this.state.listClients(),this.broker.leaseSnapshot(),profileId); }
 
+  // 服务所在电脑上、装的不是同一份 SaltedFish（扩展 ID 不同）的其他在线配置。Chrome 的调试提示条跨配置共用、按文字去重，
+  // 同一个 Chrome 里这样的两份扩展同时调试，后连上的一方会被 Chrome 断开（DEBUGGER_CONFLICT）。别的电脑上的浏览器认不出哪几个在同一个 Chrome 里，不比。
+  private extensionPeers(profileId: string): ProfileInfo[] {
+    const own = this.broker.profiles.get(profileId)?.info;
+    if (!own?.sameMachine || !own.extensionId) return [];
+    return [...this.broker.profiles.values()].map(entry => entry.info).filter(info => info.id !== profileId && info.sameMachine && info.extensionId && info.extensionId !== own.extensionId);
+  }
+  // 只点出调用方获准使用的配置的名字，其余的不透露名字。
+  private peerNames(peers: ProfileInfo[], principal: Principal) {
+    const named = peers.filter(peer => allowsProfile(principal, peer.id)).map(peer => `“${peer.label}”`);
+    return [...named, ...(named.length < peers.length ? ['别的 Chrome 配置'] : [])].join('、');
+  }
+
   listProfiles(principal: Principal = adminPrincipal) {
-    const online = this.broker.listProfiles().map(profile => { const extensionReload = staleCodeHint(profile); return extensionReload ? { ...profile, extensionReload } : profile; }), ids = new Set(online.map(profile => profile.id));
+    const online = this.broker.listProfiles().map(profile => {
+      const extensionReload = staleCodeHint(profile), peers = this.extensionPeers(profile.id);
+      const extensionConflict = peers.length ? `和${this.peerNames(peers, principal)}装的不是同一份 SaltedFish 扩展（扩展 ID 不同，多半是从不同文件夹加载的）。同一个 Chrome 里两边同时调试时，Chrome 会断开后连上的一方（报 DEBUGGER_CONFLICT）。请用户把这些配置都改成从同一个文件夹加载：移除其中一边的扩展，在管理页“浏览器”对它点“重新连接”拿配对码，再从另一边的文件夹加载。` : '';
+      return extensionReload || extensionConflict ? { ...profile, ...(extensionReload ? { extensionReload } : {}), ...(extensionConflict ? { extensionConflict } : {}) } : profile;
+    }), ids = new Set(online.map(profile => profile.id));
     return [...online, ...this.state.knownProfiles().filter(profile => !ids.has(profile.id)).map(profile => { const offline = this.broker.offlineReason(profile.id); return offline ? { ...profile, offline } : profile; })].filter(profile => allowsProfile(principal, profile.id));
   }
 
@@ -229,12 +246,13 @@ export class BrowserService {
   private async invokeTracked(name: string, input: unknown, owner: string, principal: Principal, expectedConnection?: Connection, deadline = Infinity, signal?: AbortSignal): Promise<ResultEnvelope> {
     const execution: { operationId?: string; warnings: ReturnType<typeof errorInfo>[]; uploadReleases?: (()=>void|Promise<void>)[]; uploadedByPath?: { name: string; size: number }[]; uploads?: UploadRecord[]; output?: OutputTarget; returnImage?: boolean; signal?: AbortSignal } = { warnings: [], ...(signal ? { signal } : {}) };
     const releaseUploads=async()=>{for(const release of execution.uploadReleases?.splice(0)||[])try{await release();}catch{execution.warnings.push({code:'UPLOAD_CLEANUP_FAILED',message:'网页操作不会重试；浏览器暂存将随连接关闭或到期释放。'});}};
-    let finishActivity: (()=>void)|undefined;
+    let finishActivity: (()=>void)|undefined, targetProfile: string | undefined;
     try {
       this.assertRemotePrincipal(principal, deadline);
       const tool = toolMap.get(name);
       if (!tool) throw new BrowserError('UNKNOWN_TOOL', name);
       const args = tool.schema.parse(input) as JsonObject;
+      if (typeof args.profileId === 'string') targetProfile = args.profileId;
       if (principal.readOnly && !tool.readOnly) throw new BrowserError('CLIENT_READ_ONLY', '此客户端只获准读取；需要由本机用户调整授权。');
       if (typeof args.profileId === 'string' && !allowsProfile(principal, args.profileId)) throw new BrowserError('PROFILE_NOT_AUTHORIZED', '这个客户端没有获准使用这个浏览器，未执行。用 chrome_profiles 看能用哪些；要用它，请用户在 SaltedFish 管理页“访问权限”授权。');
       if (typeof args.toProfileId === 'string' && !allowsProfile(principal, args.toProfileId)) throw new BrowserError('PROFILE_NOT_AUTHORIZED', '这个客户端没有获准使用目标浏览器，未复制流程；要用它，请用户在 SaltedFish 管理页“访问权限”授权。');
@@ -290,6 +308,8 @@ export class BrowserService {
       const info=error instanceof ZodError?{code:'INVALID_ARGUMENT',message:validationMessage(error.issues),phase:'precondition' as const,outcome:'not_dispatched' as const}:errorInfo(error);
       // 没开始操作记录就失败的都在派发前，包括被“上一条结果未确认”（RESULT_UNKNOWN）挡下的：那条旧操作的保护在数据库里，这次调用本身没有派发。
       if(!info.outcome){info.outcome=execution.operationId?'unknown':'not_dispatched';info.phase=execution.operationId?'execution':'precondition';}
+      // 扩展只知道被同名的另一份扩展断开了，服务知道是哪几个配置。
+      if (info.code === 'DEBUGGER_CONFLICT' && targetProfile) { const peers = this.extensionPeers(targetProfile); if (peers.length) info.message += ` 这台电脑上扩展 ID 和它不同、现在在线的：${this.peerNames(peers, principal)}。`; }
       return { ok: false, ...(execution.operationId ? { operationId: execution.operationId } : {}), error: info, ...(execution.warnings.length ? { warnings: execution.warnings } : {}) };
     } finally {
       finishActivity?.();
@@ -361,7 +381,7 @@ export class BrowserService {
     if (name === 'chrome_profiles') {
       // 能力清单只给管理员（doctor、诊断）看。Agent 用不上：缺能力时服务端直接报需要更新；每个浏览器省下六七百字，会话开头就要读这一份。
       const profiles = this.listProfiles(principal).map(profile => { if (principal.admin) return profile; const { capabilities: _capabilities, ...rest } = profile as typeof profile & { capabilities?: unknown }; return rest; });
-      return { profiles, note: '只列出授权给你这个客户端的浏览器；用户说的那个不在列表里，就请用户在 SaltedFish 管理页“访问权限”给你授权，或在“浏览器”里先配对那个 Chrome。名称是用户别名，并非网站账号验证。online=false 时不执行或切换账号，等待原配置重新连接；offline 说明离线原因和恢复办法；extensionReload 说明扩展后台还在跑旧代码，新功能用不了，转告用户按它说的重新加载。' };
+      return { profiles, note: '只列出授权给你这个客户端的浏览器；用户说的那个不在列表里，就请用户在 SaltedFish 管理页“访问权限”给你授权，或在“浏览器”里先配对那个 Chrome。名称是用户别名，并非网站账号验证。online=false 时不执行或切换账号，等待原配置重新连接；offline 说明离线原因和恢复办法；extensionReload 说明扩展后台还在跑旧代码，新功能用不了，转告用户按它说的重新加载；extensionConflict 说明它和别的配置装的不是同一份扩展，同时调试会互相断开，转告用户按它说的改。' };
     }
     if (name === 'chrome_operations') return this.state.list(profileId, args.state as string | undefined, Number(args.offset), Number(args.limit), args.acknowledged as boolean | undefined);
     if (name === 'chrome_task_submit') { const { profileId: _, tabId: __,submissionId,...plan } = args; return this.state.asSubmitter(principal, () => this.tasks.submit(profileId, tabId, plan, principal,undefined,submissionId as string|undefined)); }
