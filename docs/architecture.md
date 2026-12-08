@@ -1,6 +1,6 @@
 # SaltedFish 架构
 
-本文说明当前版本 0.3.33 的组件、执行模型和故障边界。服务、npm 包和 Chrome 扩展使用同一个版本号。工具参数与返回值的完整语义见[交互说明](interaction.md)。
+本文说明当前版本 0.3.34 的组件、执行模型和故障边界。服务、npm 包和 Chrome 扩展使用同一个版本号。工具参数与返回值的完整语义见[交互说明](interaction.md)。
 
 SaltedFish 由一个常驻服务、每个 Chrome 配置中的扩展、管理页和 SQLite 状态库组成。Agent 通过服务的 `/mcp` 调用工具；扩展通过 `/bridge` 建立 WebSocket 连接，使用 Chrome API 和 Chrome DevTools Protocol（CDP）执行命令。管理页与这些端点由同一服务提供。
 
@@ -287,7 +287,7 @@ DOM 读取与语义定位逻辑构建成独立 bundle，经 `Page.createIsolated
 
 `chrome_upload`、批次 `page.upload`、原始 CDP 的 `DOM.setFileInputFiles` / `Input.dispatchDragEvent`、`savePath`、同机下载导出及可选助手读下载共用路径策略，不能换工具绕过。非管理员响应隐藏 SaltedFish 数据目录路径，结果引用使用 `artifactId` 和文件名；下载位置等其他路径照常返回。
 
-浏览器和服务同机时，上传可把已检查的真实路径交给 Chrome，不受内容传送大小上限限制。跨机器浏览器使用内容传送，单文件最多 100 MiB、每批最多 256 MiB。`uploadByPath:"never"` 可强制使用内容传送。可选 Windows 本机助手只按明确请求读取浏览器电脑上的下载文件，不承担浏览器命令中转。
+浏览器和服务同机时，上传把已检查的真实路径交给 Chrome，不限大小。跨机器的浏览器（扩展 0.3.34 起）用 `chrome.downloads` 从服务的 `/upload-fetch/<令牌>` 把文件下到自己电脑，再按本机路径设进文件框：同样不限大小、不占扩展内存，网页收到的是 Chrome 发的事件。令牌 256 位随机，只经已鉴权的桥接发给扩展，绑定文件大小和修改时间，30 分钟没用就失效；支持 `Range` 续传，同一份文件超时后再调沿用同一地址和同一次下载。暂存文件记在扩展的 `storage.local`，标签页关掉或到期后删文件和下载记录。更早的扩展用内容传送，单文件最多 100 MiB、每批最多 256 MiB。`uploadByPath:"never"` 关掉同机路径。可选 Windows 本机助手只按明确请求读取浏览器电脑上的下载文件，不承担浏览器命令中转。
 
 ## 安装、升级与客户端接入
 

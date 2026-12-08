@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {cp,mkdir,writeFile,unlink,open,rm} from 'node:fs/promises';
+import {cp,mkdir,writeFile,unlink,open,rm,readdir,stat} from 'node:fs/promises';
 import {createServer} from 'node:http';
 import {randomUUID,createHash,randomBytes} from 'node:crypto';
 import path from 'node:path';
@@ -23,8 +23,9 @@ test('直连真实Chrome文件流程：服务内容上传不依赖助手，下�
  const registry=windowsDesktopRegistry('native'),key='HKCU\\Software\\Google\\Chrome\\NativeMessagingHosts\\'+nativeSettingsHostName(f.config.port);assert.equal(await registry.read(key),null);
  t.after(async()=>{try{await transport?.terminateSession().catch(()=>{});await sdk?.close();await browser?.close();}finally{try{if(registered)await unregisterNativeSettings({dataDir:helperData,port:f.config.port});assert.equal(await registry.read(key),null);}finally{await new Promise<void>(resolve=>web.close(()=>resolve()));await f.cleanup();}}});
  await mkdir(downloads,{recursive:true});await cp(path.join(process.env.PRODUCT_SERVICE_ROOT||projectDir,'dist/extension'),extension,{recursive:true});const pairing=await f.pairings.create({label:'文件测试'});await writeFile(path.join(extension,'pairing.json'),JSON.stringify({port:f.config.port,serviceUrl:origin,...pairing}));
- browser=await launchTestChrome({headless:true,pipe:true,enableExtensions:[extension],userDataDir:path.join(f.config.dataDir,'chrome'),args:['--no-first-run']});
- const control=await browser.target().createCDPSession();await control.send('Browser.setDownloadBehavior',{behavior:'allow',downloadPath:downloads});
+ // 下载目录用 Chrome 自己的设置指定（不用 CDP 的 Browser.setDownloadBehavior：它会盖掉扩展给的文件夹和文件名），不碰真实的“下载”文件夹。
+ const userData=path.join(f.config.dataDir,'chrome');await mkdir(path.join(userData,'Default'),{recursive:true});await writeFile(path.join(userData,'Default','Preferences'),JSON.stringify({download:{default_directory:downloads,prompt_for_download:false,directory_upgrade:true}}));
+ browser=await launchTestChrome({headless:true,pipe:true,enableExtensions:[extension],userDataDir:userData,args:['--no-first-run']});
  for(let i=0;i<100&&!f.service.broker.listProfiles().length;i++)await new Promise(resolve=>setTimeout(resolve,50));const profile=f.service.broker.listProfiles()[0]!;assert.ok(profile);assert.equal(profile.connectionType,'direct');
  const client=f.service.state.createClient('合成文件验收',[profile.id]);sdk=new Client({name:'unified-file-test',version:'1'});transport=new StreamableHTTPClientTransport(new URL(origin+'/mcp'),{requestInit:{headers:{authorization:'Bearer '+client.token}}});await sdk.connect(transport);
  const call=async(name:string,args:Record<string,unknown>={})=>(await sdk!.callTool({name,arguments:{profileId:profile.id,...args}},undefined,{timeout:60000})).structuredContent as any;
@@ -32,14 +33,25 @@ test('直连真实Chrome文件流程：服务内容上传不依赖助手，下�
  for(let offset=0;offset<payload.length;offset+=FILE_CHUNK_BYTES)assert.ok((await call('chrome_file_write',{transferId,offset,base64:payload.subarray(offset,offset+FILE_CHUNK_BYTES).toString('base64')})).ok);
  assert.ok((await call('chrome_file_commit',{transferId})).ok);
  const opened=await call('chrome_new_tab',{url:`http://127.0.0.1:${webPort}`});assert.ok(opened.ok);const tabId=opened.data.tabId;assert.ok((await call('chrome_claim_tab',{tabId})).ok);
- // 先关掉同机路径，验证服务向浏览器传内容这条路；后面再打开，验证 Chrome 直接读本机文件。
+ const second=await call('chrome_new_tab',{url:`http://127.0.0.1:${webPort}`});assert.ok(second.ok);const otherTab=second.data.tabId;
+ // 先关掉同机路径，验证服务向浏览器传内容这条路（弹过“另存为”的连接，小文件传内容）；再验证浏览器自己下载过去；最后打开同机路径，验证 Chrome 直接读本机文件。
  f.service.config.uploadByPath='never';assert.equal(f.service.broker.listProfiles()[0]!.sameMachine,true);
+ const prompts=(f.service as any).downloadPrompts as WeakSet<object>,connection=f.service.broker.profiles.get(profile.id)!;prompts.add(connection);
  const uploaded=await call('chrome_upload',{tabId,selector:'#upload',transferIds:[transferId],timeoutMs:30000});assert.equal(uploaded.ok,true,JSON.stringify(uploaded.error));assert.equal(f.service.transfers.stats().uploadFileLeases,0);
  const content=await call('chrome_evaluate',{tabId,expression:'(async()=>{const f=document.querySelector("#upload").files[0];return {name:f.name,size:f.size,sha256:Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256",await f.arrayBuffer())),v=>v.toString(16).padStart(2,"0")).join("")}})()'});assert.ok(content.ok);const returned=content.data?.value??content.data;assert.deepEqual(returned,{name:'合成上传.txt',size:payload.length,sha256:sha});
  const raw=await call('chrome_cdp',{tabId,method:'DOM.setFileInputFiles',params:{files:[path.join(downloads,'not-a-real-file.txt')],nodeId:1}});assert.equal(raw.error.code,'FILE_LOCATION_REQUIRED');
- f.service.config.uploadByPath='auto';
  const allowed=path.join(path.dirname(f.config.dataDir),path.basename(f.config.dataDir)+'-成片'),video=path.join(allowed,'第3集 原片.mov'),size=FILE_MAX_BYTES+3*1024*1024;t.after(()=>rm(allowed,{recursive:true,force:true}));
  await mkdir(allowed,{recursive:true});const handle=await open(video,'w');try{await handle.truncate(size);}finally{await handle.close();}
+ // 别的电脑上的浏览器：扩展用 chrome.downloads 把超过内容上限的文件下到“下载”里的暂存文件夹，再按路径设进文件框；chrome_downloads 不报这次下载，标签页关掉后删掉。
+ prompts.delete(connection);
+ const fetchStarted=Date.now(),fetched=await call('chrome_upload',{tabId:otherTab,selector:'#upload',paths:[video],timeoutMs:60000});assert.equal(fetched.ok,true,JSON.stringify(fetched.error));assert.equal(fetched.data.transport,'download');assert.deepEqual(fetched.data.files,[{name:'第3集 原片.mov',size}]);const downloadUploadMs=Date.now()-fetchStarted;
+ const viaDownload=await call('chrome_evaluate',{tabId:otherTab,expression:'(()=>{const f=document.querySelector("#upload").files;return {count:f.length,name:f[0].name,size:f[0].size,events:document.querySelector("#events").textContent}})()'});
+ assert.deepEqual(viaDownload.data?.value??viaDownload.data,{count:1,name:'第3集 原片.mov',size,events:'1'});
+ const staged=(await readdir(downloads,{recursive:true})).filter(name=>path.basename(name)==='第3集 原片.mov').map(name=>path.join(downloads,name));assert.deepEqual(staged,[path.join(downloads,'SaltedFish 上传暂存','1','第3集 原片.mov')]);assert.equal((await stat(staged[0]!)).size,size);
+ const listed=await call('chrome_downloads',{});assert.equal(JSON.stringify(listed.data).includes('upload-fetch'),false,'暂存下载不报给 chrome_downloads');
+ assert.ok((await call('chrome_close_tab',{tabId:otherTab})).ok);
+ let removed=false;for(let i=0;i<100&&!removed;i++){removed=await stat(staged[0]!).then(()=>false,()=>true);if(!removed)await new Promise(resolve=>setTimeout(resolve,50));}assert.ok(removed,'标签页关掉后删掉暂存文件');
+ f.service.config.uploadByPath='auto';
   const local=await call('chrome_upload',{tabId,selector:'#upload',paths:[video]});assert.equal(local.ok,true,JSON.stringify(local.error));assert.equal(local.data.transport,'path');assert.deepEqual(local.data.files,[{name:'第3集 原片.mov',size}]);
  const picked=await call('chrome_evaluate',{tabId,expression:'(()=>{const f=document.querySelector("#upload").files;return {count:f.length,name:f[0].name,size:f[0].size,type:f[0].type,events:document.querySelector("#events").textContent}})()'});const seen=picked.data?.value??picked.data;
  assert.deepEqual(seen,{count:1,name:'第3集 原片.mov',size,type:'video/quicktime',events:'2'});
@@ -55,5 +67,5 @@ test('直连真实Chrome文件流程：服务内容上传不依赖助手，下�
  const check=(f.service as any).localUploadFiles.bind(f.service);(f.service as any).localUploadFiles=async(...input:unknown[])=>(await check(...input)).map((file:any)=>({...file,size:file.size+1}));
  const mismatch=await call('chrome_upload',{tabId,selector:'#upload',paths:[video]});assert.equal(mismatch.error.code,'UPLOAD_FILE_MISMATCH');assert.equal(mismatch.error.outcome,'unknown');(f.service as any).localUploadFiles=check;
  assert.equal((await call('chrome_close_tab',{tabId})).error.code,'RESULT_UNKNOWN');assert.ok((await call('chrome_recover_tab',{tabId})).ok);
- assert.ok((await call('chrome_close_tab',{tabId})).ok);console.log(JSON.stringify({directUpload:true,localPathUpload:size,nativeDownloadExport:true,testBytes:payload.length,sha256:sha,realUserFilesRead:false}));
+ assert.ok((await call('chrome_close_tab',{tabId})).ok);console.log(JSON.stringify({directUpload:true,downloadUpload:size,downloadUploadMs,localPathUpload:size,nativeDownloadExport:true,testBytes:payload.length,sha256:sha,realUserFilesRead:false}));
 });

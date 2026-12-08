@@ -22,6 +22,8 @@ import { AgentGroups } from './agent-groups.js';
 import { isDesktopSettingsUrl } from './desktop-links.js';
 import {serviceNetwork} from './service-network.js';
 import {stageBrowserUploads} from './browser-upload.js';
+import { UploadFetches, uploadFetchSupported } from './upload-fetch.js';
+import { FILE_MAX_BYTES, BROWSER_UPLOAD_BYTES } from './file-limits.js';
 import { IMAGE_OUTPUT, TEXT_OUTPUT, resolveOutputFile, writeOutputFile, type OutputTarget } from './output-files.js';
 import { jobFinishedExpression, jobStatusExpression } from './page-jobs.js';
 import { staleCodeHint } from '../ui/extension-version.js';
@@ -121,6 +123,9 @@ export class BrowserService {
   private pendingResultBytes = 0;
   private untrackedResultBytes = 0;
   readonly resultReader = new ResultReader();
+  readonly uploadFetches = new UploadFetches();
+  // 下载时弹过“另存为”的连接（Chrome 开着“下载前询问保存位置”，扩展读不到这个设置）：之后小文件改回传内容，免得每次弹框。
+  private downloadPrompts = new WeakSet<Connection>();
   constructor(readonly config: Config) {
     this.transfers = new FileTransferManager(config);
     this.broker = new Broker(config.eventLimit, config.eventByteLimit, config.maxTabLeases); this.state = new StateStore(config.dataDir,serviceNetwork(config).legacyBridge?1:3);
@@ -244,7 +249,7 @@ export class BrowserService {
   }
 
   private async invokeTracked(name: string, input: unknown, owner: string, principal: Principal, expectedConnection?: Connection, deadline = Infinity, signal?: AbortSignal): Promise<ResultEnvelope> {
-    const execution: { operationId?: string; warnings: ReturnType<typeof errorInfo>[]; uploadReleases?: (()=>void|Promise<void>)[]; uploadedByPath?: { name: string; size: number }[]; uploads?: UploadRecord[]; output?: OutputTarget; returnImage?: boolean; signal?: AbortSignal } = { warnings: [], ...(signal ? { signal } : {}) };
+    const execution: { operationId?: string; warnings: ReturnType<typeof errorInfo>[]; uploadReleases?: (()=>void|Promise<void>)[]; uploadedByPath?: { name: string; size: number }[]; uploadedByDownload?: { name: string; size: number }[]; uploads?: UploadRecord[]; output?: OutputTarget; returnImage?: boolean; signal?: AbortSignal } = { warnings: [], ...(signal ? { signal } : {}) };
     const releaseUploads=async()=>{for(const release of execution.uploadReleases?.splice(0)||[])try{await release();}catch{execution.warnings.push({code:'UPLOAD_CLEANUP_FAILED',message:'网页操作不会重试；浏览器暂存将随连接关闭或到期释放。'});}};
     let finishActivity: (()=>void)|undefined, targetProfile: string | undefined;
     try {
@@ -317,7 +322,7 @@ export class BrowserService {
     }
   }
 
-  private async perform(name: string, args: JsonObject, owner: string, execution: { operationId?: string; warnings: ReturnType<typeof errorInfo>[]; uploadReleases?: (()=>void|Promise<void>)[]; uploadedByPath?: { name: string; size: number }[]; uploads?: UploadRecord[]; output?: OutputTarget; returnImage?: boolean; signal?: AbortSignal }, principal: Principal, expectedConnection?: Connection, deadline = Infinity): Promise<unknown> {
+  private async perform(name: string, args: JsonObject, owner: string, execution: { operationId?: string; warnings: ReturnType<typeof errorInfo>[]; uploadReleases?: (()=>void|Promise<void>)[]; uploadedByPath?: { name: string; size: number }[]; uploadedByDownload?: { name: string; size: number }[]; uploads?: UploadRecord[]; output?: OutputTarget; returnImage?: boolean; signal?: AbortSignal }, principal: Principal, expectedConnection?: Connection, deadline = Infinity): Promise<unknown> {
     const { broker } = this;
     const profileId = String(args.profileId || ''); const tabId = Number(args.tabId);
     // 非管理员主体不得读取或操作本机管理页：命令里附带管理页 origin，由扩展按标签页当前 URL 逐步核对（见 extension/executor.ts）。
@@ -561,11 +566,31 @@ export class BrowserService {
         (execution.uploads??=[]).push(...files.map(file=>({...(step!==undefined?{step}:{}),...file})));
         return;
       }
+      const until=Math.min(deadline,Date.now()+Number(args.timeoutMs||30000));
+      const assertUpload=()=>{assertConnection();if(broker.profiles.get(profileId)!==connection)throw new BrowserError('CONNECTION_CHANGED','文件传送期间浏览器连接已变化，未设置网页文件。',NOT_DISPATCHED);if(Date.now()>until)throw new BrowserError('DEADLINE_EXCEEDED','文件准备超时，未设置网页文件。',NOT_DISPATCHED);};
+      if(connection.info.connectionType==='direct'){
+        const files=await this.localUploadFiles(input.paths as string[],leased?undefined:principal);assertUpload();
+        const small=files.every(file=>file.size<=FILE_MAX_BYTES)&&files.reduce((sum,file)=>sum+file.size,0)<=BROWSER_UPLOAD_BYTES;
+        // 别的电脑上的浏览器自己把文件下载过去，再按本机路径设进文件框，不限大小。弹过“另存为”的连接，小文件还是传内容，免得每次弹框。
+        if(uploadFetchSupported(connection.info)&&!(small&&this.downloadPrompts.has(connection))){
+          const local:string[]=[];
+          for(const file of files){
+            const offer=await this.uploadFetches.offer(profileId,file.path);assertUpload();
+            const reply=await broker.command(profileId,'file.fetch',{path:offer.path,filename:file.name,size:offer.size,...(typeof args.tabId==='number'?{forTabId:args.tabId}:{})},Math.max(1,until-Date.now()),connection) as {path?:unknown;prompted?:unknown};
+            if(reply.prompted===true&&!this.downloadPrompts.has(connection)){this.downloadPrompts.add(connection);execution.warnings.push({code:'DOWNLOAD_PROMPT',message:'这个 Chrome 开着“下载前询问保存位置”，下载时弹了“另存为”。之后 100 MiB 以内的文件改回直接传内容，更大的仍要下载、还会弹。要免弹框，请用户在 chrome://settings/downloads 关掉它。'});}
+            if(typeof reply.path!=='string')throw new BrowserError('UPLOAD_DOWNLOAD_FAILED','扩展没有返回下载好的文件位置，未设置网页文件。',NOT_DISPATCHED);
+            local.push(reply.path);
+          }
+          assertUpload();
+          input.paths=local;input.expectedFiles=files.map(({name,size})=>({name,size}));(execution.uploadedByDownload??=[]).push(...files.map(({name,size})=>({name,size})));
+          (execution.uploads??=[]).push(...files.map(file=>({...(step!==undefined?{step}:{}),...file})));
+          return;
+        }
+        if(!small)throw new BrowserError('EXTENSION_UPDATE_REQUIRED','超过 100 MiB 的文件（一批超过 256 MiB）要扩展 0.3.34 以上：浏览器那台电脑直接下载，不限大小。请用户更新扩展后再试，未设置网页文件。',NOT_DISPATCHED);
+      }
       await noteUploads(input.paths as string[],step).catch(()=>{});
       if(connection.info.connectionType==='direct'){
         if(!connection.info.capabilities?.includes(CAPABILITY.fileContentV1))throw new BrowserError('EXTENSION_UPDATE_REQUIRED','此浏览器需要新版扩展才能接收服务端文件内容。',NOT_DISPATCHED);
-        const until=Math.min(deadline,Date.now()+Number(args.timeoutMs||30000));
-        const assertUpload=()=>{assertConnection();if(broker.profiles.get(profileId)!==connection)throw new BrowserError('CONNECTION_CHANGED','文件传送期间浏览器连接已变化，未设置网页文件。',NOT_DISPATCHED);if(Date.now()>until)throw new BrowserError('DEADLINE_EXCEEDED','文件准备超时，未设置网页文件。',NOT_DISPATCHED);};
         const send=(operation:string,value:JsonObject)=>broker.command(profileId,operation,value,Math.max(1,Math.min(10000,until-Date.now())),connection);
         const staged=await stageBrowserUploads(input.paths as string[],send,assertUpload);(execution.uploadReleases??=[]).push(()=>broker.profiles.get(profileId)===connection?broker.command(profileId,'file.stage.drop',{ids:staged.ids},3000,connection).then(()=>{}):Promise.resolve());input.fileIds=staged.ids;delete input.paths;
       }
@@ -701,6 +726,7 @@ export class BrowserService {
     }
     // 同机上传时旧扩展只回一个空对象，文件名和大小用服务刚核对过的。
     if (name === 'chrome_upload' && execution.uploadedByPath) return { ...(visible as JsonObject), files: (visible as JsonObject | undefined)?.files ?? execution.uploadedByPath, transport: 'path' };
+    if (name === 'chrome_upload' && execution.uploadedByDownload) return { ...(visible as JsonObject), files: (visible as JsonObject | undefined)?.files ?? execution.uploadedByDownload, transport: 'download' };
     if (name === 'chrome_rename_profile') {
       const connection = broker.profiles.get(profileId); if (connection) { connection.info.label = String(args.label); this.state.rememberProfile(connection.info); }
     }

@@ -1,4 +1,4 @@
-import { execute, detachAll, attachEvents, isTabBusy, hasActiveOperations, cancelOperations, setAdminOrigins, setCursorShown, setHumanInput } from './executor';
+import { execute, detachAll, attachEvents, isTabBusy, hasActiveOperations, cancelOperations, setAdminOrigins, setCursorShown, setHumanInput, setServiceAddress, sweepUploadDownloads } from './executor';
 import { BrowserError, errorInfo, adminOrigins, extensionCapabilities, EXTENSION_REQUIRES_SERVER, type JsonObject, type WireCommand } from '../src/shared';
 import { STORE_BUILD } from './build-target';
 import { BridgeHandshake, extensionUpdateProof, newNonce, sameProof } from './bridge-auth';
@@ -129,6 +129,7 @@ async function connect(): Promise<void> {
     if (!config.token) { status = { state: 'unpaired', message: '请填写服务管理页生成的浏览器配对码。' }; return; }
     status = { state: 'connecting', message: '' };
     setAdminOrigins([...new Set([...adminOrigins(config.port),address(config),...(config.protectedServices||[])])]);
+    setServiceAddress(address(config));
     // 配对密钥只作 HMAC 密钥：第一帧只带随机数，服务先证明自己，核对通过后扩展才发出自己的证明和身份。
     // Chrome 登录的 Google 账号，帮用户分清是哪个 Chrome 配置；没登录 Chrome 就没有，不代表网站账号。
     // 账号查询要在建 WebSocket 之前做完：建好后到绑定事件之间不能有 await，否则连接很快时 open/close 会漏掉。
@@ -358,8 +359,11 @@ chrome.runtime.onMessage.addListener((message: JsonObject, sender, respond) => {
   })().then(respond).catch(error => respond({ error: String(error) }));
   return true;
 });
-chrome.alarms.onAlarm.addListener(() => void connect());
-chrome.runtime.onStartup.addListener(() => void connect());
+// 上传暂存的下载：标签页关了、放久了就删，10 分钟最多查一次。
+let sweptAt = 0;
+const sweepUploads = () => { if (Date.now() - sweptAt < 600_000) return; sweptAt = Date.now(); void sweepUploadDownloads().catch(() => {}); };
+chrome.alarms.onAlarm.addListener(() => { void connect(); sweepUploads(); });
+chrome.runtime.onStartup.addListener(() => { void connect(); sweepUploads(); });
 chrome.runtime.onInstalled.addListener(() => { void connect(); void announceUpdate().catch(() => {}); });
 void chrome.alarms.create('reconnect', { periodInMinutes: 0.5 });
 void connect();
