@@ -44,6 +44,8 @@ saltedfish connect --clients codex,opencode --trust-browser
 
 手动加载后保持扩展文件夹路径固定。换文件夹或移除重装会丢失原扩展存储；在管理页原浏览器的离线卡片点“重新连接”，用新配对码恢复原身份、名称、授权和记录。
 
+同一个 Chrome 的几个配置要从同一个文件夹加载扩展，也不要一个配置用商店版、另一个用已解压的版本。扩展 ID 按文件夹路径算，ID 不同的两份 SaltedFish 同时调试时，Chrome 会断开后连上的一方（报 `DEBUGGER_CONFLICT`）；管理页的浏览器卡片会提示是哪几个配置。
+
 需要导出 Chrome 下载文件时，可在 Chrome 所在的 Windows 电脑安装可选文件助手：`saltedfish helper install --extension-dir DIR`，其中 `DIR` 是实际加载的扩展目录。助手只在明确请求时读取对应下载文件，安装助手不启动浏览器服务。
 
 Windows 上扩展设置页的“打开管理页”只认安装命令输出的扩展目录。同一台电脑上改用其他目录（比如 Releases 的 ZIP 解压出来的）时，它会先进登录页；运行 `saltedfish desktop register --extension-dir DIR` 登记这个目录后可以直接进入。

@@ -33,7 +33,7 @@ import { browserOnServiceMachine } from './browser-upload.js';
 // 桥接握手 v2：扩展先发随机 nonce（不带任何密钥和身份），服务用桥接令牌证明自己并回自己的 nonce，
 // 扩展验证通过后才发出身份和自己的证明。令牌从不在线上明文传输，旧版（明文 token）握手被明确拒绝。
 const BridgeProfile = z.object({
-  id: z.string().uuid(), label: z.string().min(1).max(100), instanceId: z.string().uuid(), version: z.string().min(1).max(64), codeVersion: z.string().min(1).max(64).optional(), userAgent: z.string().max(1000), capabilities: z.array(z.string().max(100)).max(30).optional(), account: z.string().max(320).optional(),
+  id: z.string().uuid(), label: z.string().min(1).max(100), instanceId: z.string().uuid(), version: z.string().min(1).max(64), codeVersion: z.string().min(1).max(64).optional(), userAgent: z.string().max(1000), capabilities: z.array(z.string().max(100)).max(30).optional(), account: z.string().max(320).optional(), extensionId: z.string().regex(/^[a-p]{32}$/).optional(),
 });
 // v2 保持忽略未认识字段的前向兼容；整条连接的16KiB原始字节预算独立执行。
 const BridgeHello = z.object({ type: z.literal('hello'), protocol: z.literal(BRIDGE_PROTOCOL), nonce: z.string().regex(BRIDGE_NONCE),pairingId:z.string().uuid().optional() });

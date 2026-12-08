@@ -158,7 +158,8 @@ async function renderProfiles() {
     // 暂停着的浏览器还在，点“继续连接”就回来，不给移除的入口。
     if (!profile.online && !paused) actions.append(button('移除…', node => removeProfile(profile, node), 'danger'));
     heading.append(title, actions); const info = el('details'); info.append(el('summary','连接详情'),el('p',`配置 ID：${profile.id} · 扩展 ${profile.version}`,'identity'));
-    article.append(heading,el('p',reloadNeeded ? profile.extensionReload : refreshNeeded ? extensionRefreshInstruction(profile) : extensionUpdateInstruction(profile, extensionRelease) || (profile.online ? 'Agent 会使用这个 Chrome 配置现有的登录状态。' : offlineDescription(profile)),'profile-description'),info); const panel = connectionsUI.reconnectPanel(profile); if (panel) article.append(panel); profilesRoot.append(article);
+    // 和别的配置装的不是同一份扩展：同时调试会被 Chrome 互相断开，比“需要更新”更要紧，排在重新加载之后。
+    article.append(heading,el('p',reloadNeeded ? profile.extensionReload : profile.online && profile.extensionConflict ? profile.extensionConflict : refreshNeeded ? extensionRefreshInstruction(profile) : extensionUpdateInstruction(profile, extensionRelease) || (profile.online ? 'Agent 会使用这个 Chrome 配置现有的登录状态。' : offlineDescription(profile)),'profile-description'),info); const panel = connectionsUI.reconnectPanel(profile); if (panel) article.append(panel); profilesRoot.append(article);
   }
   markLinkedProfile();
 }

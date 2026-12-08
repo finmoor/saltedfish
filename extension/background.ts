@@ -135,7 +135,8 @@ async function connect(): Promise<void> {
     const account = await signedInAccount();
     const current = new WebSocket(bridgeAddress(address(config)));
     socket = current;
-    const bridge = new BridgeHandshake(config.token, { id: config.profileId, label: config.label, instanceId, version: chrome.runtime.getManifest().version, codeVersion: VERSION, userAgent: navigator.userAgent, capabilities: extensionCapabilities(STORE_BUILD), ...(account ? { account } : {}) },undefined,config.pairingId);
+    // 扩展 ID 让服务认出同一台电脑上装了不同份的 SaltedFish：同名不同 ID 的两份扩展同时调试会被 Chrome 互相断开（executor.ts 的 DEBUGGER_CONFLICT）。
+    const bridge = new BridgeHandshake(config.token, { id: config.profileId, label: config.label, instanceId, version: chrome.runtime.getManifest().version, codeVersion: VERSION, userAgent: navigator.userAgent, capabilities: extensionCapabilities(STORE_BUILD), ...(chrome.runtime.id ? { extensionId: chrome.runtime.id } : {}), ...(account ? { account } : {}) },undefined,config.pairingId);
     bridges.set(current, bridge);
     handshake = setTimeout(() => { if (socket === current && status.state !== 'connected') current.close(); }, 8000);
     current.onopen = () => current.send(bridge.hello());

@@ -21,7 +21,7 @@ saltedfish dashboard
 - Chrome 和服务在同一台电脑上：选 `install` 打印的扩展目录，服务升级时它跟着更新。
 - Chrome 在别的电脑上：在管理页下载扩展 ZIP（带着服务地址），或者从 GitHub Releases 下载 `saltedfish-extension-{{version}}.zip`，解压到以后不会挪动的文件夹再选它。
 
-最后把配对码粘贴到扩展里点“连接”，配对码里带着服务地址，不用另填。每个 Chrome 配置单独配对，名称、网站登录和浏览器身份由 Chrome 自己保存。
+最后把配对码粘贴到扩展里点“连接”，配对码里带着服务地址，不用另填。每个 Chrome 配置单独配对，名称、网站登录和浏览器身份由 Chrome 自己保存。同一个 Chrome 的几个配置都从同一个文件夹加载：文件夹不同，扩展 ID 就不同，同时调试时 Chrome 会把其中一边断开。
 
 在“Agent 连接”里给 Agent 新建授权，选允许它用哪些浏览器。`/mcp` 只接受服务所在电脑上的连接；别的电脑上的 Agent 要在那台电脑上另装服务。Claude Desktop 用自带的 stdio→HTTP 桥接，其余客户端用 HTTP 直连。各客户端的配置位置和审批见 [支持的 Agent](docs/supported-clients.md) 和 [各客户端的配置细节](docs/client-compatibility.md)。
 

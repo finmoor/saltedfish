@@ -70,8 +70,13 @@ test('真实扩展后台与服务：v2 握手完成后才发送事件，非管�
   store.settings = { profileId, label: 'E2E', port: f.config.port, token: bridgeToken(f.config), enabled: true };
 
   await import('../extension/background.js');
-  // 无论用例成败都要让扩展暂停并清掉重连/心跳定时器（模拟用户在 Chrome 里点“取消调试”），否则测试进程不会退出
-  t.after(async () => { detached.forEach(listener => listener({ tabId: 2 }, 'canceled_by_user')); for (let i = 0; i < 100 && f.service.broker.profiles.has(profileId); i++) await sleep(25); });
+  // 无论用例成败都要让扩展暂停并清掉重连/心跳定时器（模拟用户在 Chrome 里点“取消调试”），否则测试进程不会退出。
+  // 用户的取消总在连上一阵之后才来；连上 1 秒内来的会被当成同名扩展冲突、不暂停（executor.ts 的 DEBUGGER_CONFLICT），所以把时钟往后拨。
+  t.after(async () => {
+    const realNow = Date.now; Date.now = () => realNow() + 5000;
+    try { detached.forEach(listener => listener({ tabId: 2 }, 'canceled_by_user')); } finally { Date.now = realNow; }
+    for (let i = 0; i < 100 && f.service.broker.profiles.has(profileId); i++) await sleep(25);
+  });
   const connection = await waitFor(() => f.service.broker.profiles.get(profileId), '扩展完成握手并登记');
   assert.equal(early, 1, '握手进行中确实产生过一个浏览器事件');
   assert.ok(connection.info.capabilities?.includes('admin-origin-v1'), '扩展公布 admin-origin-v1');
