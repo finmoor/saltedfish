@@ -52,7 +52,8 @@ test('恢复接入前配置同步失效卡片与概览；手动刷新检测，�
   const h = await harness(t), card = '.setup-card[data-client="codex"]';
   await h.nav('setup'); await h.page.click(card + ' .setup-preview'); await h.page.waitForSelector(card + ' .setup-result button'); await h.page.click(card + ' .setup-result button');
   await h.page.waitForFunction(card=>document.querySelector(card+' .setup-result')!.textContent!.includes('接入已保存'),{},card);
-  await h.page.$eval('#setup-history', e => { (e.parentElement as HTMLDetailsElement).open = true; }); await h.page.click('#setup-history button');
+  // 接入记录是保存后另发请求刷新的，等按钮出来再点。
+  await h.page.$eval('#setup-history', e => { (e.parentElement as HTMLDetailsElement).open = true; }); await (await h.page.waitForSelector('#setup-history button'))!.click();
   await h.page.waitForFunction(card => document.querySelector(card + ' .setup-badge')!.textContent === '尚未接入', { timeout: 3000 }, card);
   await h.nav('overview'); assert.ok(!(await h.page.$eval('#journey-agent-state', e => e.textContent!)).includes('Codex'));
   let detections = 0; h.page.on('request', r => { if (new URL(r.url()).pathname === '/setup/clients') detections++; });
