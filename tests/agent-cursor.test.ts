@@ -126,11 +126,12 @@ test('截图前先藏起来，截完画回去', async () => {
 });
 
 test('填值时框住目标，过一会儿换回箭头', async () => {
-  const { cursor, quads } = fake();
+  // 外框留 400ms：全量测试并行跑、CPU 吃满时事件循环会卡几十毫秒，40ms 的外框可能在断言前就换回箭头。
+  const boxMs = 400, { cursor, quads } = fake(undefined, { boxMs });
   cursor.aim(1, undefined, { x: 30, y: 30 }); await sleep(15);
   cursor.frame(1, undefined, { x: 10, y: 20, width: 100, height: 30 }); await sleep(10);
   assert.equal((quads().at(-1)!.params.color as JsonObject).a, .1, '外框是浅色填充');
-  await sleep(timing.boxMs + 20);
+  await sleep(boxMs + 60);
   assert.equal((quads().at(-1)!.params.color as JsonObject).a, .92, '换回箭头');
   cursor.forget(1);
 });
