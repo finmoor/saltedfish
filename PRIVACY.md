@@ -17,6 +17,7 @@ The extension only sends data to the SaltedFish service you paired it with. Noth
 | 你授权的 Agent 请求读取的页面内容：文字、元素、无障碍树、截图、网络请求和响应、下载记录 | 完成 Agent 的请求 | 你配对的 SaltedFish 服务，再交给发出请求的 Agent |
 | 标签页和窗口的网址、标题 | 让 Agent 和管理页知道有哪些标签页 | 你配对的 SaltedFish 服务 |
 | 这个 Chrome 配置登录的 Google 账号邮箱（`identity.email`） | 在管理页里区分多个 Chrome 配置 | 你配对的 SaltedFish 服务 |
+| Agent 要上传给网页的文件（服务在别的电脑上时） | 设进网页的文件框 | 从你配对的服务下载到这台电脑“下载”里的 `SaltedFish 上传暂存`，标签页关掉或 12 小时后删除 |
 | 配对信息（服务地址、配对密钥）和扩展设置 | 连接服务 | 只存在扩展本地存储里；配对密钥不在网络上传输 |
 
 | Data | Purpose | Sent to |
@@ -24,6 +25,7 @@ The extension only sends data to the SaltedFish service you paired it with. Noth
 | Page content that an agent you authorized asks to read: text, elements, accessibility tree, screenshots, network requests and responses, downloads | To carry out the agent's request | Your paired SaltedFish service, then the agent that asked |
 | URLs and titles of tabs and windows | So agents and the dashboard know which tabs exist | Your paired SaltedFish service |
 | The email of the Google account this Chrome profile is signed in to (`identity.email`) | To tell Chrome profiles apart in the dashboard | Your paired SaltedFish service |
+| Files an agent uploads to a page (when the service runs on another computer) | To set them into the page's file input | Downloaded from your paired service into `SaltedFish 上传暂存` in this computer's Downloads folder; deleted when the tab closes or after 12 hours |
 | Pairing data (service address, pairing secret) and settings | To connect to the service | Stored locally in the extension only; the pairing secret is never sent over the network |
 
 扩展不收集分析数据、不投放广告、不出售或转让数据，不把数据用于与上述用途无关的目的，也不用于判断信用或放贷。

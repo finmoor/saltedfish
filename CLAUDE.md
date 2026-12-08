@@ -58,6 +58,7 @@ npm run test:ui
 | `src/autostart.ts` | Linux 开机启动：写 systemd 单元，只在开机拉一次服务 |
 | `src/http-server.ts` / `src/auth.ts` | localhost 管理与 RPC、鉴权、管理页会话与一次性登录码、桥接握手 v2 服务端 |
 | `src/upload-policy.ts` / `output-files.ts` | 非管理员上传、savePath、下载导出共用的路径检查：只拒绝数据目录和 UNC（realpath 比对，防联接与短名绕进去）；结果写成文件 |
+| `src/upload-fetch.ts` / `extension/upload-fetch.ts` | 跨机器上传：服务发一次性下载地址，扩展用 `chrome.downloads` 下到暂存文件夹再按路径设文件，标签页关掉后删 |
 | `src/agent-presence.ts` / `agent-groups.ts` | 会话和使用状态；标签组的通知和对账，组的归属记在扩展里 |
 | `src/broker.ts` / `src/state-store.ts` | 连接、租约、未知结果；SQLite 操作日志、授权和结果元数据 |
 | `src/service.ts` / `src/tools.ts` | 64 个工具的执行与输出（默认目录 46 个，见 `isAdvancedTool`）；工具 schema 来源 |

@@ -77,7 +77,7 @@ The basics are covered too:
 
 ## Quick start
 
-Requires Node.js 24+ and Chrome. Current version: **0.3.33**.
+Requires Node.js 24+ and Chrome. Current version: **0.3.34**.
 
 ```sh
 npm install -g saltedfish

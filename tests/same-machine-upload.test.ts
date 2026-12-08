@@ -72,11 +72,11 @@ test('同机浏览器上传直接交真实路径：不限大小，不走内容�
   assert.equal((await f.service.invoke('chrome_cdp', { profileId: remote.id, tabId: 3, method: 'DOM.setFileInputFiles', params: { files: [video], nodeId: 1 } }, 'c', client)).error?.code, 'FILE_LOCATION_REQUIRED');
   assert.equal(seen.filter(command => command.operation === 'page.cdp').length, 1);
 
-  // 不同机器、或管理员关掉同机路径：按内容传，大文件在暂存前就拒绝。
+  // 不同机器、或管理员关掉同机路径，扩展又不认下载暂存（0.3.33 及更早）：大文件在暂存前就拒绝，提示更新扩展（upload-fetch.test.ts）。
   seen.length = 0;
   const far = await f.service.invoke('chrome_upload', { profileId: remote.id, tabId: 3, selector: '#file', paths: [video] }, 'c', client);
-  assert.equal(far.error?.code, 'BROWSER_UPLOAD_CAPACITY'); assert.equal(far.error?.outcome, 'not_dispatched');
+  assert.equal(far.error?.code, 'EXTENSION_UPDATE_REQUIRED'); assert.equal(far.error?.outcome, 'not_dispatched');
   f.service.config.uploadByPath = 'never';
-  assert.equal((await f.service.invoke('chrome_upload', { profileId: profile.id, tabId: 3, selector: '#file', paths: [video] }, 'c', client)).error?.code, 'BROWSER_UPLOAD_CAPACITY');
+  assert.equal((await f.service.invoke('chrome_upload', { profileId: profile.id, tabId: 3, selector: '#file', paths: [video] }, 'c', client)).error?.code, 'EXTENSION_UPDATE_REQUIRED');
   assert.equal(seen.some(command => command.operation === 'page.upload' || command.operation === 'file.stage.begin'), false);
 });

@@ -20,6 +20,7 @@ import {AgentCursor,type CursorBox} from './agent-cursor';
 import { BackgroundPopups } from './background-popups';
 import { OpenedTabs } from './opened-tabs';
 import { adoptOpened } from './tab-groups';
+import { uploadFetch, UploadFetch } from './upload-fetch';
 
 type Emit = (method: string, params: JsonObject, tabId?: number) => void;
 let emit: Emit = () => {};
@@ -112,6 +113,11 @@ export const hasActiveOperations = () => active.size > 0;
 // 不经页面脚本读取内容的操作，事后核对期间没有访问过管理页，否则丢弃结果。
 let adminPageOrigins: string[] = [];
 export function setAdminOrigins(origins: string[]) { adminPageOrigins = origins; }
+// 上传的文件经下载暂存时，从这个服务地址拉（upload-fetch.ts）。
+export function setServiceAddress(address: string) { uploadFetch.setServiceAddress(address); }
+export async function sweepUploadDownloads() { await uploadFetch.sweep(new Set((await chrome.tabs.query({})).map(tab => tab.id).filter((id): id is number => id !== undefined))); }
+// 上传暂存的下载不是网页下载，不报给 chrome_downloads 和等下载。
+const ownDownloads = new Set<number>();
 const adminTabs = new Set<number>();
 const adminVisits = new Map<number, number>();
 const extensionOrigin = () => { try { return originOf(chrome.runtime.getURL('/')); } catch { return ''; } };
@@ -130,7 +136,7 @@ async function assertNotAdminPage(tabId: number, args: JsonObject) {
 export function attachEvents(callback: Emit): void {
   emit = callback;
   downloadTabs = new DownloadTabs((item, tabId) => emit('downloads.created', { id: item.id, url: String(item.finalUrl || item.url || '').slice(0, 2048), filename: item.filename, mime: item.mime, startTime: item.startTime, ...(tabId !== undefined ? { tabId } : {}) }, tabId));
-  chrome.downloads.onCreated.addListener(item => downloadTabs.created(item));
+  chrome.downloads.onCreated.addListener(item => { if (UploadFetch.isOwn(item.url) || UploadFetch.isOwn(item.finalUrl)) { ownDownloads.add(item.id); return; } downloadTabs.created(item); });
   chrome.debugger.onDetach.addListener((source, reason) => {
     if (source.tabId === undefined) return;
     attached.delete(source.tabId); focusEmulated.delete(source.tabId); contexts.delete(source.tabId); childSessions.delete(source.tabId); dialogs.forget(source.tabId);isolated.forget(source.tabId);cursor.forget(source.tabId);forgetPointer(source.tabId);
@@ -190,9 +196,10 @@ export function attachEvents(callback: Emit): void {
   chrome.tabs.onRemoved.addListener((tabId, removeInfo) => {
     backgroundPopups.onRemoved(tabId, removeInfo?.windowId); openedTabs.onRemoved(tabId);
     attached.delete(tabId); attachedAt.delete(tabId); conflicts.delete(tabId); focusEmulated.delete(tabId); contexts.delete(tabId); childSessions.delete(tabId); dialogs.forget(tabId);isolated.forget(tabId);pageChanges.forget(tabId);adminTabs.delete(tabId);adminVisits.delete(tabId);cursor.forget(tabId);forgetPointer(tabId);
+    void uploadFetch.tabClosed(tabId).catch(() => {});
     emit('tabs.removed', {}, tabId);
   });
-  chrome.downloads.onChanged.addListener(delta => emit('downloads.changed', delta as unknown as JsonObject));
+  chrome.downloads.onChanged.addListener(delta => { if (!ownDownloads.has(delta.id)) emit('downloads.changed', delta as unknown as JsonObject); });
   chrome.tabs.onCreated.addListener(tab => { void backgroundPopups.onCreated(tab); openedTabs.onCreated(tab); emit('tabs.created', tabInfo(tab) as JsonObject, tab.id); });
   chrome.tabs.onActivated.addListener(info => { void backgroundPopups.onActivated(info); });
   void chrome.tabs.query({ active: true }).then(tabs => backgroundPopups.seed(tabs), () => {});
@@ -533,6 +540,7 @@ async function dispatchOperation(operation: string, args: JsonObject, deadline: 
   if (epoch !== controlEpoch) throw new BrowserError('CANCELLED', '连接或授权状态已变化，后续操作已停止。已发出的操作不会自动撤销。', NOT_DISPATCHED);
   if (Date.now() > deadline) throw new BrowserError('DEADLINE_EXCEEDED', '操作超时，后续步骤未执行。', NOT_DISPATCHED);
   if(operation.startsWith('file.stage.'))return browserUploads.receive(operation,args);
+  if(operation==='file.fetch')return uploadFetch.fetch(args,deadline);
   if (operation === 'tabs.list') { const tabs = (await chrome.tabs.query(args.windowId ? { windowId: Number(args.windowId) } : {})).map(tabInfo); return args.hideProtected ? hideAdminTabs(tabs, protectedOrigins()) : tabs; }
   if (operation === 'tabs.wait') {
     await chrome.tabs.get(Number(args.openerTabId));
@@ -554,7 +562,7 @@ async function dispatchOperation(operation: string, args: JsonObject, deadline: 
     try { return tabInfo(await chrome.tabs.create({ url: String(args.url || 'about:blank'), active: args.active === true, ...(args.windowId ? { windowId: Number(args.windowId) } : {}) })); }
     catch (error) { throw new BrowserError('TAB_CREATE_REJECTED', `Chrome 没有创建标签页：${failureText(error)}`, NOT_DISPATCHED); }
   }
-  if (operation === 'downloads.list') return (await chrome.downloads.search({ limit: Number(args.limit || 50), ...(args.downloadId !== undefined ? { id: Number(args.downloadId) } : {}), orderBy: ['-startTime'] })).map(item => { const tabId = downloadTabs.tabOf(item.id); return tabId === undefined ? item : { ...item, tabId }; });
+  if (operation === 'downloads.list') return (await chrome.downloads.search({ limit: Number(args.limit || 50) + 32, ...(args.downloadId !== undefined ? { id: Number(args.downloadId) } : {}), orderBy: ['-startTime'] })).filter(item => !UploadFetch.isOwn(item.url) && !UploadFetch.isOwn(item.finalUrl)).slice(0, Number(args.limit || 50)).map(item => { const tabId = downloadTabs.tabOf(item.id); return tabId === undefined ? item : { ...item, tabId }; });
   if (operation === 'site.permission') {
     // 网站的“自动下载”设置：同一页面第二个起的下载默认要用户在 Chrome 里点允许，打开后不再拦。按 origin 设置，只影响这个网站。
     const url = typeof args.url === 'string' ? args.url : (await chrome.tabs.get(Number(args.tabId))).url;

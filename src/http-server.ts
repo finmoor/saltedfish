@@ -29,6 +29,7 @@ import {validateGatewayTls} from './gateway-tls.js';
 import {httpAgentConfigurations,MCP_NAME} from './client-config.js';
 import { clientCredential, type CredentialStore } from './client-credentials.js';
 import { browserOnServiceMachine } from './browser-upload.js';
+import { UPLOAD_FETCH_PATH } from './upload-fetch.js';
 
 // 桥接握手 v2：扩展先发随机 nonce（不带任何密钥和身份），服务用桥接令牌证明自己并回自己的 nonce，
 // 扩展验证通过后才发出身份和自己的证明。令牌从不在线上明文传输，旧版（明文 token）握手被明确拒绝。
@@ -78,6 +79,8 @@ export async function startServer(config: Config, options: { setup?: SetupOption
     try {
       if (!hosts.has(request.headers.host || '')) return json(response, 403, { error: 'INVALID_HOST' });
       const url = new URL(request.url || '/', `http://127.0.0.1:${config.port}`);
+      // 别的电脑上的浏览器下载要上传的文件。凭地址里的一次性令牌，令牌只经已鉴权的桥接发给扩展（upload-fetch.ts）。
+      if (url.pathname.startsWith(UPLOAD_FETCH_PATH)) return await service.uploadFetches.serve(request, response, url.pathname.slice(UPLOAD_FETCH_PATH.length));
       // 配对扩展只能读自己的连接状态，不能取得管理员凭据或修改全机远程设置。
       if (['/extension/remote-status','/extension/agents','/extension/session-code','/extension/update'].includes(url.pathname)) {
         const origin = request.headers.origin;

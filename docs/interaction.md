@@ -555,9 +555,17 @@ Chrome 的试跑中止不会进入页面 `catch/finally`。`Promise`、async 函
 
 目标尚未出现时等待，预留约 2 秒设置文件和回读。禁用文件框或不支持多文件的目标明确拒绝，不任意选择别处的文件框。这种区域定位需要扩展 0.3.26；更早扩展只认文件框本身，失败会提示更新。点击确定文件框需要扩展 0.3.29，更早的扩展在这种情况下照旧返回 `AMBIGUOUS_FILE_INPUT`。
 
-`chrome_profiles` 中的 `sameMachine:true` 表示服务按连接地址和用户代理判断浏览器与自己同机：连接来自本机地址，且浏览器操作系统与服务一致。此时检查路径后把真实路径交给 Chrome 的 `DOM.setFileInputFiles`，由 Chrome 读取，不经服务传内容，没有内容传输的大小上限，结果带 `transport:"path"`。回读文件名、大小不符返回 `UPLOAD_FILE_MISMATCH`、结果未知，页面可能已开始处理。管理员可配置 `uploadByPath:"never"` 始终传内容。
+`chrome_profiles` 中的 `sameMachine:true` 表示服务按连接地址和用户代理判断浏览器与自己同机：连接来自本机地址，且浏览器操作系统与服务一致。此时检查路径后把真实路径交给 Chrome 的 `DOM.setFileInputFiles`，由 Chrome 读取，不经服务传内容，没有内容传输的大小上限，结果带 `transport:"path"`。回读文件名、大小不符返回 `UPLOAD_FILE_MISMATCH`、结果未知，页面可能已开始处理。管理员可配置 `uploadByPath:"never"` 不走同机路径，按下面异机的办法传。
 
-不同机器的浏览器由服务传内容，单文件最多 100 MiB、每批 256 MiB。`chrome_cdp` 的文件方法不能把服务路径当成异机浏览器路径，否则返回 `FILE_LOCATION_REQUIRED`；使用 `chrome_upload`。
+浏览器在别的电脑上时（扩展 0.3.34 起），服务给每个文件发一个一次性下载地址，扩展用 `chrome.downloads` 把文件下到那台电脑“下载”文件夹里的 `SaltedFish 上传暂存`，再像同机一样把路径交给 `DOM.setFileInputFiles`，不限大小，结果带 `transport:"download"`。用到它的标签页关掉后删文件和下载记录，没用上的 1 小时、用上的最多 12 小时后删；`chrome_downloads`、`chrome_wait_download` 不报这些下载。以下失败都是未派发：
+
+- `timeoutMs` 内没下完：`UPLOAD_TRANSFER_PENDING`，`detail` 带 `receivedBytes`、`totalBytes`。同样的参数再调一次接着等这次下载，不从头传。
+- Chrome 当成有风险的下载拦下：`UPLOAD_DOWNLOAD_BLOCKED`，用户在下载列表点“保留”后再调。
+- 下载中断（磁盘满、网络断、服务上的文件在发出地址后变了）：`UPLOAD_DOWNLOAD_FAILED`；下下来的名字或大小不对：`UPLOAD_FILE_MISMATCH`。
+
+浏览器开着“下载前询问保存位置”时会弹“另存为”，等用户点保存；结果带警告 `DOWNLOAD_PROMPT`，之后这个连接 100 MiB 以内的文件改回传内容。
+
+更早的扩展由服务传内容，单文件最多 100 MiB、每批 256 MiB，超出返回 `EXTENSION_UPDATE_REQUIRED`。`chrome_cdp` 的文件方法不能把服务路径当成异机浏览器路径，否则返回 `FILE_LOCATION_REQUIRED`；使用 `chrome_upload`。
 
 上传的持久操作记录带 `detail.files`：名称、大小、SHA-256；批次另有从 0 起的 `step`。不记录完整路径或文件内容。哈希异步计算完成后补入。设置文件成功仍不等于业务上传、转码完成。
 
@@ -696,7 +704,7 @@ Agent 的文件访问许可应由它自己的 harness 管理。SaltedFish 不另
 
 ## 扩展版本与能力
 
-当前服务、npm 包与扩展版本为 0.3.33。服务按扩展实际声明的能力检查，不以 manifest 版本字符串代替能力验证。建议服务与扩展保持同版。
+当前服务、npm 包与扩展版本为 0.3.34。服务按扩展实际声明的能力检查，不以 manifest 版本字符串代替能力验证。建议服务与扩展保持同版。
 
 下表列本参考涉及的能力。早期基础能力统一以 0.3.26 作为公开兼容基线，不追溯首次实现版本；单独列出的最低版本用于解释近期参数对稍旧扩展的要求。
 
