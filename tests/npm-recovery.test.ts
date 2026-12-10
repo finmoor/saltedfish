@@ -219,8 +219,9 @@ test('写入管理锁失败（磁盘写满）不留下空锁文件', async () =>
 });
 
 // Windows 上杀毒软件/索引器会短暂占住文件；PowerShell 子进程以不共享删除的方式打开文件，复现这种瞬时共享冲突。
+// 用 Thread.Sleep 不用 Start-Sleep：后者首次调用要加载模块，全量测试并行时 350ms 实际占住 800ms，超出重试预算（约 620ms）。
 async function holdFile(file: string, milliseconds: number) {
-  const child = spawn('powershell.exe', ['-NoProfile', '-Command', `$h=[IO.File]::Open($env:SALTEDFISH_LOCK_FILE,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::ReadWrite); try { [Console]::WriteLine('locked'); [Console]::Out.Flush(); Start-Sleep -Milliseconds ${milliseconds} } finally { $h.Dispose() }`], { windowsHide: true, env: { ...process.env, SALTEDFISH_LOCK_FILE: file }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const child = spawn('powershell.exe', ['-NoProfile', '-Command', `$h=[IO.File]::Open($env:SALTEDFISH_LOCK_FILE,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::ReadWrite); try { [Console]::WriteLine('locked'); [Console]::Out.Flush(); [Threading.Thread]::Sleep(${milliseconds}) } finally { $h.Dispose() }`], { windowsHide: true, env: { ...process.env, SALTEDFISH_LOCK_FILE: file }, stdio: ['ignore', 'pipe', 'pipe'] });
   const done = new Promise<number | null>((resolve, reject) => { child.once('close', resolve); child.once('error', reject); });
   await new Promise<void>((resolve, reject) => { child.stdout.once('data', () => resolve()); child.once('error', reject); child.once('exit', code => reject(new Error(`file-lock fixture exited ${code}`))); });
   return { done };
@@ -232,7 +233,7 @@ test('维护标记被短暂占用：recover-lock 有限重试后收尾，而不�
     const before = await active(temp.directory), after = { ...before, version: '0.2.0-beta.21', previous: before.version };
     await saveActive(temp.directory, after);
     await writeFile(marker, JSON.stringify({ schemaVersion: 1, id: randomUUID(), pid: 2147483647, createdAt: new Date().toISOString(), phase: 'committed', before, after, wasRunning: [] }));
-    const held = await holdFile(marker, 350);
+    const held = await holdFile(marker, 250);
     const result = await recoverLock(temp.directory);
     assert.equal(result.maintenance?.state, 'completed');
     assert.equal(await held.done, 0);
@@ -244,7 +245,7 @@ test('旧恢复锁被短暂占用：留档改名有限重试，而不是误报�
   const temp = await homeFixture(), gate = path.join(temp.directory, 'recover.lock');
   try {
     await writeFile(gate, '');
-    const held = await holdFile(gate, 350);
+    const held = await holdFile(gate, 250);
     assert.equal((await recoverLock(temp.directory)).recovered, true);
     assert.equal(await held.done, 0);
     await assert.rejects(access(gate));
@@ -255,7 +256,7 @@ test('遗留管理锁被短暂占用：recover-lock 有限重试后清理', { sk
   const temp = await homeFixture(), lock = path.join(temp.directory, 'manage.lock');
   try {
     await writeFile(lock, JSON.stringify({ pid: 2147483647, id: randomUUID() }));
-    const held = await holdFile(lock, 350);
+    const held = await holdFile(lock, 250);
     assert.equal((await recoverLock(temp.directory)).recovered, true);
     assert.equal(await held.done, 0);
     await assert.rejects(access(lock));
