@@ -187,7 +187,7 @@ export function npmScenarioNames(platform, withPrevious) {
     '校验损坏在停服前拒绝；启动失败回退两个角色',
     '升级后撤销一次信任仅影响此服务，日志有界可读且不泄漏令牌',
     '强制停止保留已派发操作的 unknown，重启不重放',
-    '遗留管理锁需明确恢复，活进程锁不被抢占或杀死',
+    '已退出进程的管理锁由下一个命令接管，活进程锁不被抢占或杀死',
     'upgrade 自己下载新版再切换，不降级，连不上仓库不影响已装的包',
     ...(withPrevious ? [npmPreviousScenario] : []),
   ];
