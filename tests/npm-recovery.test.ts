@@ -109,25 +109,55 @@ const alive = (pid: number) => { try { process.kill(pid, 0); return true; } catc
 async function reap(child: ChildProcess) { if (child.exitCode === null) { const closed = once(child, 'close'); child.kill(); await closed; } }
 const longAgo = new Date(Date.now() - 3600_000);
 
-test('遗留 manage.lock 为空：withLock 给出指向 recover-lock 的提示而不是 JSON 解析错误，recover-lock 接管清理', async () => {
+test('管理进程被强杀在锁里：下一个管理操作接管遗留锁并做收尾，不用 recover-lock', async () => {
   const temp = await homeFixture(), lock = path.join(temp.directory, 'manage.lock');
+  const module = pathToFileURL(path.join(projectDir, 'src/npm-runtime.ts')).href;
+  const code = `const {withLock}=await import(${JSON.stringify(module)});await withLock(${JSON.stringify(temp.directory)},async()=>{console.log('ready');await new Promise(()=>setInterval(()=>{},1000));});`;
+  const child = spawn(process.execPath, ['--import', 'tsx', '--input-type=module', '-e', code], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  const closed = new Promise(resolve => child.once('close', resolve));
+  const events: string[] = [];
+  runtime.onLockReclaimed(async () => { if (JSON.parse(await readFile(lock, 'utf8')).pid === process.pid) events.push('reclaim'); });
   try {
-    await writeFile(lock, ''); await utimes(lock, longAgo, longAgo);
-    await assert.rejects(withLock(temp.directory, async () => undefined), (error: Error) => /recover-lock/.test(error.message) && !/JSON/.test(error.message));
-    const result = await recoverLock(temp.directory);
-    assert.equal(result.recovered, true);
+    await new Promise<void>((resolve, reject) => { child.stdout.once('data', () => resolve()); child.once('error', reject); child.once('exit', () => reject(new Error('fixture exited before taking the lock'))); });
+    child.kill(); await closed;
+    assert.equal(JSON.parse(await readFile(lock, 'utf8')).pid, child.pid, '被杀的进程留下了 manage.lock');
+    assert.equal(await withLock(temp.directory, async () => { assert.equal(JSON.parse(await readFile(lock, 'utf8')).pid, process.pid); events.push('work'); return 'ran'; }), 'ran');
+    assert.deepEqual(events, ['work', 'reclaim'], '先做原操作，收尾在放锁前');
     await assert.rejects(access(lock));
     await withLock(temp.directory, async () => undefined);
+    assert.deepEqual(events, ['work', 'reclaim'], '没有遗留锁时不做收尾');
+  } finally { runtime.onLockReclaimed(undefined); child.kill(); await closed; await temp.cleanup(); }
+});
+
+test('遗留锁旁边有未完成的维护事务：照旧拒绝并指向 recover-lock，不接管', async () => {
+  const temp = await homeFixture(), lock = path.join(temp.directory, 'manage.lock');
+  try {
+    const before = await active(temp.directory), after = { ...before, version: '0.2.0-beta.21', previous: before.version };
+    await writeFile(path.join(temp.directory, 'maintenance'), JSON.stringify({ schemaVersion: 1, id: randomUUID(), pid: 2147483647, createdAt: new Date().toISOString(), phase: 'starting', before, after, wasRunning: [] }));
+    await writeFile(lock, JSON.stringify({ pid: 2147483647, id: randomUUID() }));
+    await assert.rejects(withLock(temp.directory, async () => undefined), /未完成维护事务[\s\S]*recover-lock/);
+    await access(lock);
   } finally { await temp.cleanup(); }
 });
 
-test('损坏的 manage.lock（内容不是锁记录）同样可由 recover-lock 清理', async () => {
+test('遗留 manage.lock 为空且超过 10 秒：withLock 直接接管；recover-lock 也能清理', async () => {
+  const temp = await homeFixture(), lock = path.join(temp.directory, 'manage.lock');
+  try {
+    await writeFile(lock, ''); await utimes(lock, longAgo, longAgo);
+    assert.equal(await withLock(temp.directory, async () => 'ran'), 'ran');
+    await assert.rejects(access(lock));
+    await writeFile(lock, ''); await utimes(lock, longAgo, longAgo);
+    assert.equal((await recoverLock(temp.directory)).recovered, true);
+    await assert.rejects(access(lock));
+  } finally { await temp.cleanup(); }
+});
+
+test('损坏的 manage.lock（内容不是锁记录）超过 10 秒：withLock 直接接管', async () => {
   const temp = await homeFixture(), lock = path.join(temp.directory, 'manage.lock');
   try {
     for (const content of ['{broken', '{"pid":"abc"}', '[]', '{"pid":-3}']) {
       await writeFile(lock, content); await utimes(lock, longAgo, longAgo);
-      await assert.rejects(withLock(temp.directory, async () => undefined), /recover-lock/);
-      assert.equal((await recoverLock(temp.directory)).recovered, true, content);
+      assert.equal(await withLock(temp.directory, async () => 'ran'), 'ran', content);
       await assert.rejects(access(lock));
     }
   } finally { await temp.cleanup(); }
@@ -143,15 +173,14 @@ test('刚创建的不完整 manage.lock 可能属于正在写入的管理进程�
   } finally { await temp.cleanup(); }
 });
 
-test('manage.lock 所属 PID 被无关进程复用：recover-lock 接管且不碰该进程；锁仍属原进程时不抢占', { skip: !['win32', 'linux'].includes(process.platform) }, async () => {
+test('manage.lock 所属 PID 被无关进程复用：withLock 接管且不碰该进程；锁仍属原进程时不抢占', { skip: !['win32', 'linux'].includes(process.platform) }, async () => {
   const temp = await homeFixture(), lock = path.join(temp.directory, 'manage.lock'), other = await stranger();
   try {
     // 锁文件早于该进程的启动时间：写锁的进程不可能是它。
     await writeFile(lock, JSON.stringify({ pid: other.pid, id: randomUUID() })); await utimes(lock, longAgo, longAgo);
-    await assert.rejects(withLock(temp.directory, async () => undefined), (error: Error) => /遗留锁/.test(error.message) && !(error instanceof runtime.LockBusyError));
-    assert.equal((await recoverLock(temp.directory)).recovered, true);
+    assert.equal(await withLock(temp.directory, async () => 'ran'), 'ran');
     await assert.rejects(access(lock));
-    assert.ok(alive(other.pid!), 'recover-lock 不能结束无关进程');
+    assert.ok(alive(other.pid!), '接管锁不能结束无关进程');
     // 锁写于该进程启动之后：无法排除它就是写锁的管理进程，保持不抢占。
     await writeFile(lock, JSON.stringify({ pid: other.pid, id: randomUUID() }));
     await assert.rejects(recoverLock(temp.directory), /仍存在/);

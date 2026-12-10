@@ -152,9 +152,9 @@ test('npm 分发在独立前缀真实安装，本机/网关/升级/一次信任�
       assert.equal((await status()).services[0].state,'stopped');await command(['start']);
       await clientProbe(async c=>{const response=(await c.callTool({name:'chrome_operations',arguments:{profileId:fake.id,state:'unknown',limit:25}})).structuredContent as any;assert.ok(response.ok&&response.data.items.some((o:any)=>o.tool==='chrome_action'&&!o.acknowledgedAt));});assert.equal(dispatched,1);
     });
-    await check('遗留管理锁需明确恢复，活进程锁不被抢占或杀死',async()=>{
+    await check('已退出进程的管理锁由下一个命令接管，活进程锁不被抢占或杀死',async()=>{
       const lock=path.join(home,'manage.lock');await writeFile(lock,JSON.stringify({pid:process.pid,id:randomUUID()}));const denied=await command(['recover-lock'],true);assert.notEqual(denied.code,0);assert.ok(await exists(lock));await rm(lock);
-      const child=spawn(process.execPath,['-e',''],{windowsHide:true,stdio:'ignore'});await new Promise((resolve,reject)=>{child.once('close',resolve);child.once('error',reject);});await writeFile(lock,JSON.stringify({pid:child.pid,id:randomUUID()}));assert.notEqual((await command(['start'],true)).code,0);await command(['recover-lock']);assert.equal(await exists(lock),false);await command(['start']);
+      const child=spawn(process.execPath,['-e',''],{windowsHide:true,stdio:'ignore'});await new Promise((resolve,reject)=>{child.once('close',resolve);child.once('error',reject);});await writeFile(lock,JSON.stringify({pid:child.pid,id:randomUUID()}));await command(['start']);assert.equal(await exists(lock),false);
     });
     await check('upgrade 自己下载新版再切换，不降级，连不上仓库不影响已装的包',async()=>{
       await installNpm(packed.target);const scope=path.join(root,'self fetch home'),run=(args:string[])=>command(args,false,entry,scope),version=async()=>(await json(path.join(packageRoot,'package.json'))).version;

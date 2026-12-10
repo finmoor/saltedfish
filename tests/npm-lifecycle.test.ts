@@ -262,6 +262,18 @@ test('saltedfish mcp 的后到进程等待先到进程完成启动，最终正�
   } finally { await reapWorkers(home); await temp.cleanup(); }
 });
 
+test('saltedfish mcp 碰到被杀进程留下的管理锁：接管、拉起后台并交给 MCP 核心', async () => {
+  const { temp, home } = await lifecycleHome({ localConfig: true });
+  try {
+    await writeFile(path.join(home, 'manage.lock'), JSON.stringify({ pid: 2147483647, id: randomUUID() }));
+    const result = await cli(['mcp', '--home', home]);
+    assert.equal(result.code, 0, result.stderr || result.stdout);
+    assert.match(result.stdout, /mcp-ok mcp/);
+    assert.deepEqual(await spawned(home, 'local'), [OLD]);
+    assert.equal(await exists(path.join(home, 'manage.lock')), false);
+  } finally { await reapWorkers(home); await temp.cleanup(); }
+});
+
 test('未完成的维护事务：MCP 入口给出阶段、时间并指向 recover-lock，而不是笼统的“请稍后重连”', async () => {
   const { temp, home } = await lifecycleHome();
   try {
@@ -276,7 +288,7 @@ test('未完成的维护事务：MCP 入口给出阶段、时间并指向 recove
   } finally { await temp.cleanup(); }
 });
 
-test('status/doctor 能看到未完成的维护事务和遗留锁，并给出处置提示', async () => {
+test('status/doctor 能看到未完成的维护事务和遗留锁；只有维护事务提示人处理', async () => {
   const { temp, home } = await lifecycleHome();
   try {
     await writeMarker(home, 'rolling_back', ['gateway']);
@@ -294,6 +306,7 @@ test('status/doctor 能看到未完成的维护事务和遗留锁，并给出处
       assert.deepEqual(report.management.maintenance.wasRunning, ['gateway']);
       assert.equal(report.management.manageLock.state, 'stale');
       assert.ok(report.hints.some((hint: string) => /recover-lock/.test(hint)));
+      assert.ok(!report.hints.some((hint: string) => /manage\.lock/.test(hint)), '遗留锁由下一个管理操作接管，不提示');
     }
     const clean = await lifecycleHome();
     try {

@@ -133,6 +133,9 @@ export async function processOwner(pid: number, since: number): Promise<Owner> {
 
 // 另一个管理操作正在进行（互斥或 beta.20 遗留锁被活进程持有）：稍后重试通常能成功，与需要人工恢复的错误区分。
 export class LockBusyError extends Error {}
+// 接管遗留锁的操作做完、放锁前补的收尾（先让服务起来）。npm-cli 用它重新登记桌面入口：被杀的 upgrade 可能已注销、还没登记回来。
+let afterReclaim: (() => Promise<void>) | undefined;
+export function onLockReclaimed(handler: (() => Promise<void>) | undefined) { afterReclaim = handler; }
 export async function withLock<T>(home: string, work: ()=>Promise<T>) {
   let inside = false;
   try { return await withManagementMutex(home, () => { inside = true; return withLegacyLock(home, work); }); }
@@ -165,18 +168,20 @@ async function withLegacyLock<T>(home: string, work: ()=>Promise<T>) {
   if(pending)throw new Error(`有未完成维护事务${maintenanceDetail(pending)}。运行 saltedfish recover-lock 核查恢复后再继续。`);
   const file=path.join(home,'manage.lock'),held=await inspectManageLock(file);
   if(held.kind==='live')throw new LockBusyError('另一个安装/启停操作仍在进行。请稍后重试；不会抢占或杀死进程。');
-  if(held.kind==='stale')throw new Error(`发现已退出管理进程的遗留锁（PID ${held.pid} ${held.reason==='reused'?'已被无关进程复用':'已退出'}）。确认没有安装/启停操作后运行 saltedfish recover-lock；不自动抢锁。`);
-  if(held.kind==='damaged') {
-    if(held.fresh)throw new LockBusyError('管理锁刚刚创建，内容尚不完整，可能有管理操作正在写入；请稍后重试。');
-    throw new Error('管理锁文件为空或已损坏（可能上次管理进程中途退出）。确认没有安装/启停操作后运行 saltedfish recover-lock 清理。');
-  }
+  if(held.kind==='damaged'&&held.fresh)throw new LockBusyError('管理锁刚刚创建，内容尚不完整，可能有管理操作正在写入；请稍后重试。');
+  // 持有者已退出（或 PID 被复用），或损坏超过 10 秒：系统互斥在本进程手里，没有别的管理操作在里面，直接接管。
+  const reclaimed=held.kind!=='none';
+  if(reclaimed)await removeFile(file);
   let lock:Awaited<ReturnType<typeof open>>;
   try { lock=await open(file,'wx',0o600); }
   catch(e) { if((e as NodeJS.ErrnoException).code==='EEXIST')throw new LockBusyError('另一个安装/启停操作仍在进行。请稍后重试；不会抢占或杀死进程。');throw e; }
   const id=randomUUID();let written=false;
   try { await lock.writeFile(JSON.stringify({pid:process.pid,id})); await lock.sync(); written=true; return await work(); }
   // 写入失败（如磁盘写满）时这个空文件就是我们刚创建的，必须清掉，否则留下无人认领的空锁。
-  finally { await lock.close(); if(!written||(await readJson(file).catch(()=>({}))).id===id)await removeFile(file); }
+  finally {
+    if(written&&reclaimed&&afterReclaim)await afterReclaim().catch(()=>{});
+    await lock.close(); if(!written||(await readJson(file).catch(()=>({}))).id===id)await removeFile(file);
+  }
 }
 export async function recoverLock(home: string, options: { forgetRun?: Role } = {}) {
   return withManagementMutex(home, async () => {
@@ -511,8 +516,7 @@ export async function diagnose(home: string) {
     : lock.kind === 'stale' ? { state: 'stale' as const, pid: lock.pid, reason: lock.reason } : { state: lock.fresh ? 'fresh' as const : 'damaged' as const, ageSeconds: Math.round(lock.ageMs / 1000) };
   const hints: string[] = [...services.flatMap(service => service.hint ? [service.hint as string] : [])];
   if (maintenance) hints.push(maintenanceMessage(maintenance));
-  if (manageLock?.state === 'stale') hints.push(`发现已退出（或 PID 已被无关进程复用）的管理锁 manage.lock（PID ${manageLock.pid}）。确认没有安装/启停操作后运行 saltedfish recover-lock 清理。`);
-  if (manageLock?.state === 'damaged') hints.push('管理锁 manage.lock 内容为空或已损坏。确认没有安装/启停操作后运行 saltedfish recover-lock 清理。');
+  // 已退出进程留下的或损坏的 manage.lock 由下一个管理操作自动接管，不需要人处理，不出提示。
   if (recoverGate) hints.push('发现恢复锁 recover.lock：可能有恢复进程正在核查，或上次恢复被中断。稍后重试；仍存在时运行 saltedfish recover-lock。');
   return { services, management: { maintenance, manageLock, recoverGate }, hints };
 }

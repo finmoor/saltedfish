@@ -21,7 +21,7 @@ import { runMcpBridge } from './mcp-bridge.js';
 import { autostartState, disableAutostart, enableAutostart, runAutostart } from './autostart.js';
 import { fetchNewerRelease } from './npm-update.js';
 import { withManagementMutex } from './management-lock.js';
-import { active, dataPath, defaultHome, diagnose, ensureHome, ensureService, exists, maintenanceNotice, readJson, recoverLock, releasePath, removeFile, renameFile, requireHome, retryFile, roles, runCore, saveActive, serviceStatus, stageRelease, startService, stopService, switchVersion, withLock, writeLauncher, VERSION, type Role } from './npm-runtime.js';
+import { active, dataPath, defaultHome, diagnose, ensureHome, ensureService, exists, maintenanceNotice, onLockReclaimed, readJson, recoverLock, releasePath, removeFile, renameFile, requireHome, retryFile, roles, runCore, saveActive, serviceStatus, stageRelease, startService, stopService, switchVersion, withLock, writeLauncher, VERSION, type Role } from './npm-runtime.js';
 
 const packageRoot=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const help=`SaltedFish ${VERSION}
@@ -147,6 +147,7 @@ async function main(){
   }
   const initializing=command==='install'||command==='helper'&&args[0]==='install'||role==='gateway'&&command==='init';
   const home=initializing?await ensureHome(homeArgument):await requireHome(path.resolve(homeArgument)).catch(e=>{if((e as NodeJS.ErrnoException).code==='ENOENT')throw new Error('尚未安装。先运行 saltedfish install。');throw e;});
+  onLockReclaimed(()=>synchronizeDesktop(home));
   if(command==='install'){
     if(role!=='local')throw new Error('统一服务请使用 saltedfish install。');
     const port=option(args,'--port'),noStart=flag(args,'--no-start'),noConnect=flag(args,'--no-connect'),local=flag(args,'--local'),autostart=flag(args,'--autostart');
