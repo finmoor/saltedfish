@@ -126,12 +126,12 @@ test('无人值守需求：冻结的淡入下拉、容器点击、选下拉项�
  });
  await t.test('隐藏的文件框上传后能读回文件名和大小',async()=>{
   const {page,call}=await h.open();
-  const directory=path.join(h.config.dataDir,'..',path.basename(h.config.dataDir)+'-channels'),video=path.join(directory,'第3集.mp4');
+  const directory=path.join(h.config.dataDir,'..',path.basename(h.config.dataDir)+'-uploads'),video=path.join(directory,'演示视频.mp4');
   try{
    await mkdir(directory,{recursive:true});await writeFile(video,'0123456789');
    await call('chrome_upload',{selector:'#file',paths:[video]});
    const read=await call('chrome_inspect',{scopeSelector:'#file'});
-   const input=read.elements.find((e:any)=>e.fileNames);assert.ok(input,'范围本身是隐藏的文件框也列出');assert.deepEqual(input.fileNames,['第3集.mp4']);assert.deepEqual(input.fileSizes,[10]);
+   const input=read.elements.find((e:any)=>e.fileNames);assert.ok(input,'范围本身是隐藏的文件框也列出');assert.deepEqual(input.fileNames,['演示视频.mp4']);assert.deepEqual(input.fileSizes,[10]);
   }finally{await page.close();await rm(directory,{recursive:true,force:true});}
  });
 });
