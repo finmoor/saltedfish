@@ -1,10 +1,11 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { DatabaseSync } from 'node:sqlite';
-import { access, copyFile, mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
+import { access, copyFile, cp, mkdir, readFile, realpath, writeFile } from 'node:fs/promises';
 import { spawn } from 'node:child_process';
 import { createHash, randomUUID } from 'node:crypto';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import * as runtime from '../src/npm-runtime.js';
 import { withManagementMutex } from '../src/management-lock.js';
 import { projectDir } from '../src/config.js';
@@ -393,4 +394,82 @@ test('Windows 初始化数据目录不受 PATH 里同名命令影响', { skip: p
   t.after(() => { process.env.PATH = original; });
   const home = await runtime.ensureHome(path.join(temp.directory, 'home'));
   assert.equal(await exists(path.join(home, 'installation.json')), true);
+});
+
+// 客户端结束会话：按父子关系杀整棵树（taskkill /T）；job 时调用方还在一个“关闭即结束、不许脱离”的 Job 里，包装进程一退出 Job 就关闭。
+const ENTER_JOB = `$ErrorActionPreference='Stop'
+Add-Type -TypeDefinition @'
+using System; using System.Runtime.InteropServices;
+public static class Job {
+  [DllImport("kernel32.dll")] static extern IntPtr CreateJobObject(IntPtr attributes, string name);
+  [DllImport("kernel32.dll")] static extern bool SetInformationJobObject(IntPtr job, int kind, byte[] limits, int length);
+  [DllImport("kernel32.dll")] static extern bool AssignProcessToJobObject(IntPtr job, IntPtr process);
+  [DllImport("kernel32.dll")] static extern IntPtr GetCurrentProcess();
+  public static void Enter() {
+    var limits = new byte[144]; limits[17] = 0x20; // JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+    var job = CreateJobObject(IntPtr.Zero, null);
+    if (!SetInformationJobObject(job, 9, limits, limits.Length) || !AssignProcessToJobObject(job, GetCurrentProcess())) throw new InvalidOperationException();
+  }
+}
+'@
+[Job]::Enter(); & $env:SALTEDFISH_TEST_NODE --import tsx $env:SALTEDFISH_TEST_CALLER`;
+async function startThenEndSession(home: string, options: { job: boolean; before?: string }) {
+  const caller = path.join(home, 'caller.mts'), url = (file: string) => JSON.stringify(pathToFileURL(path.join(projectDir, 'src', file)).href);
+  // plain 是对照：只靠 detached 的进程必须被带走，否则这个场景什么也没证明。
+  await writeFile(caller, `import { spawn } from 'node:child_process'; import { startService } from ${url('npm-runtime.ts')}; ${options.before?.replace('BACKGROUND', url('background-launch.ts')) ?? ''}
+    const plain = spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)'], { detached: true, windowsHide: true, stdio: 'ignore' });
+    const service = await startService(${JSON.stringify(home)}, 'gateway');
+    console.log(JSON.stringify({ plain: plain.pid, service: service.pid })); setInterval(() => {}, 1000);`);
+  const system = (...parts: string[]) => path.join(process.env.SystemRoot || 'C:/Windows', 'System32', ...parts), env = { ...process.env, SALTEDFISH_TEST_NODE: process.execPath, SALTEDFISH_TEST_CALLER: caller };
+  const session = options.job ? spawn(system('WindowsPowerShell/v1.0/powershell.exe'), ['-NoProfile', '-NonInteractive', '-Command', ENTER_JOB], { cwd: projectDir, env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
+    : spawn(process.execPath, ['--import', 'tsx', caller], { cwd: projectDir, env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
+  let stderr = ''; session.stderr.on('data', chunk => stderr += chunk);
+  const closed = new Promise(resolve => session.once('close', resolve));
+  const pids = await new Promise<{ plain: number; service: number }>((resolve, reject) => {
+    let stdout = ''; session.stdout.on('data', chunk => { stdout += chunk; if (stdout.includes('}')) resolve(JSON.parse(stdout)); });
+    session.once('error', reject); void closed.then(() => reject(new Error(`调用方提前退出：${stderr}`)));
+  });
+  await new Promise(resolve => spawn(system('taskkill.exe'), ['/PID', String(session.pid), '/T', '/F'], { windowsHide: true, stdio: 'ignore' }).once('close', resolve));
+  await closed;
+  for (let i = 0; i < 50 && alive(pids.plain); i++) await pause(100);
+  assert.equal(alive(pids.plain), false, '对照进程没被带走，场景没有搭成');
+  return pids.service;
+}
+
+test('Windows：启动服务的会话被按进程树和 Job 结束后，服务照常运行', { skip: process.platform !== 'win32' }, async () => {
+  const { temp, home } = await lifecycleHome();
+  try {
+    const service = await startThenEndSession(home, { job: true });
+    await pause(500);
+    const status = await runtime.serviceStatus(home, 'gateway');
+    assert.equal(status.state, 'running'); assert.equal(status.pid, service);
+  } finally { await reapWorkers(home); await temp.cleanup(); }
+});
+
+test('Windows：WMI 用不了时服务照样启动，会话按进程树结束带不走它', { skip: process.platform !== 'win32' }, async () => {
+  const { temp, home } = await lifecycleHome();
+  try {
+    const service = await startThenEndSession(home, { job: false, before: "import { hooks } from BACKGROUND; hooks.spawnByWmi = async () => { throw new Error('blocked'); };" });
+    await pause(500);
+    const status = await runtime.serviceStatus(home, 'gateway');
+    assert.equal(status.state, 'running'); assert.equal(status.pid, service);
+    assert.match(await readFile(path.join(home, 'logs/gateway.log'), 'utf8'), /blocked。改为直接启动/);
+  } finally { await reapWorkers(home); await temp.cleanup(); }
+});
+
+test('服务一启动就退出：不等满时限就报错，进程自己的报错进日志；环境变量和中文路径原样传到', async () => {
+  const { temp, home } = await lifecycleHome();
+  const name = 'SALTEDFISH_TEST_ENV', value = '中文 "引号" %PATH% 🐟\\', moved = path.join(home, '中文 目录');
+  try {
+    process.env[name] = value;
+    for (const entry of ['active.json', 'data', 'versions', 'run', 'logs']) await cp(path.join(home, entry), path.join(moved, entry), { recursive: true });
+    const worker = path.join(moved, 'versions', OLD, 'dist/npm-worker.js');
+    await writeFile(worker, `console.error(JSON.stringify([process.env.${name}, process.cwd(), process.argv.slice(2)])); throw new Error('worker-broken');`);
+    const begun = Date.now();
+    await assert.rejects(runtime.startService(moved, 'gateway'), /服务未就绪/);
+    assert.ok(Date.now() - begun < 9000, '服务已经退出，不该等满时限');
+    const log = await readFile(path.join(moved, 'logs/gateway.log'), 'utf8');
+    assert.deepEqual(JSON.parse(log.split('\n')[0]!), [value, moved, ['gateway', moved]]);
+    assert.match(log, /worker-broken/);
+  } finally { delete process.env[name]; await temp.cleanup(); }
 });

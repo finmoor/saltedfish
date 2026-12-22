@@ -138,7 +138,7 @@ saltedfish autostart off
 
 同一系统或用户作用域共用 `saltedfish.service`。多个独立安装不能仅凭 `autostart status` 判断单元属于哪个安装，应核对单元入口。更换 Node 路径后，运行 `upgrade` 或 `autostart on` 更新入口。
 
-Windows 的默认 stdio 接入会在打开 Agent 时按需启动服务，不需要此 systemd 设置。HTTP 连接不会替 Agent 拉起已停止的服务。
+Windows 的默认 stdio 接入会在打开 Agent 时按需启动服务，不需要此 systemd 设置；关掉 Agent 或终端，服务继续运行。HTTP 连接不会替 Agent 拉起已停止的服务。
 
 ## 日常命令与管理页登录
 

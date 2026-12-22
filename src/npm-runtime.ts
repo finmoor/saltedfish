@@ -12,6 +12,7 @@ import {copyExtensionFiles,extensionDefaults} from './extension-defaults.js';
 import { ClientSetup } from './client-setup.js';
 import { gatewayClientSetup } from './gateway-setup.js';
 import { withManagementMutex } from './management-lock.js';
+import { launchBackground, windowsSystemFile } from './background-launch.js';
 import { assertDatabaseReadable, databaseStateVersion } from './state-compatibility.js';
 
 export type Role = 'local' | 'gateway';
@@ -48,8 +49,6 @@ export async function atomicJson(file: string, data: unknown) {
     if (process.platform !== 'win32') { const directory = await open(path.dirname(file), 'r'); try { await directory.sync(); } finally { await directory.close(); } }
   } finally { await retryFile(() => rm(temp, { force: true })); }
 }
-// 按裸名查找会命中 PATH 或当前目录里的同名程序，例如 Git Bash 的 whoami 不接受 Windows 参数。
-const windowsSystemFile = (...segments: string[]) => path.join(process.env.SystemRoot || process.env.windir || 'C:/Windows', 'System32', ...segments);
 async function privateDirectory(directory: string) {
   await mkdir(directory,{recursive:true,mode:0o700});
   if(process.platform==='win32') {
@@ -365,10 +364,8 @@ export async function startService(home: string, role: Role, automatic=false) {
   await removeFile(stopPath(home,role));
   const log=path.join(home,'logs',`${role}.log`);
   if(await exists(log)&&(await stat(log)).size>8*1024*1024)await renameFile(log,`${log}.previous`);
-  const output=await open(log,'a',0o600);
-  const child=spawn(process.execPath,[path.join(releasePath(home,current.version),'dist/npm-worker.js'),role,home],{cwd:home,env:coreEnv(home,role),detached:true,windowsHide:true,stdio:['ignore',output.fd,output.fd]});
-  let failed: Error|undefined,exited=false;child.once('error',e=>failed=e);child.once('exit',()=>exited=true);child.unref();await output.close();
-  for(let i=0;i<100;i++){const ready=await serviceStatus(home,role);if(ready.state==='running'&&ready.pid===child.pid)return ready;if(failed||exited)break;await pause(100);}
+  const pid=await launchBackground([path.join(releasePath(home,current.version),'dist/npm-worker.js'),role,home],{cwd:home,env:coreEnv(home,role),log});
+  for(let i=0;i<100;i++){const ready=await serviceStatus(home,role);if(ready.state==='running')return ready;if(!processAlive(pid))break;await pause(100);}
   throw new Error(`服务未就绪；检查 ${log}。未杀死其他进程或重放操作。`);
 }
 export async function maintenance<T>(home: string, work:()=>Promise<T>) {

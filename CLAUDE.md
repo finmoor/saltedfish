@@ -56,6 +56,7 @@ npm run test:ui
 | `src/management-lock.ts` / `state-compatibility.ts` | 安装管理专用互斥；只读数据格式标记，挡住不兼容降级 |
 | `src/npm-update.ts` | `upgrade` 查新版并用当前 Node 的 npm 装回原目录 |
 | `src/autostart.ts` | Linux 开机启动：写 systemd 单元，只在开机拉一次服务 |
+| `src/background-launch.ts` / `background-relay.ts` | 启动后台服务；Windows 经 WMI 和中转进程脱离启动它的会话 |
 | `src/http-server.ts` / `src/auth.ts` | localhost 管理与 RPC、鉴权、管理页会话与一次性登录码、桥接握手 v2 服务端 |
 | `src/upload-policy.ts` / `output-files.ts` | 非管理员上传、savePath、下载导出共用的路径检查：只拒绝数据目录和 UNC（realpath 比对，防联接与短名绕进去）；结果写成文件 |
 | `src/upload-fetch.ts` / `extension/upload-fetch.ts` | 跨机器上传：服务发一次性下载地址，扩展用 `chrome.downloads` 下到暂存文件夹再按路径设文件，标签页关掉后删 |
@@ -101,6 +102,7 @@ npm run test:ui
 - 测试和实验里启动 Chrome 一律用 `tests/chrome-launch.ts` 的 `launchTestChrome`，直接起 `chrome.exe` 的先调 `seedChromeUserData`。Windows 版 Chrome 用全新用户数据目录启动时会用空密码试登录一次系统账户，每次记一条登录失败（安全日志 4625），跑一轮测试就可能触发账户锁定；预置 `Local State` 后不再试。
 - 调用 Windows 系统程序用绝对路径（`windowsSystemFile`），不按裸名查找：Git Bash 的 PATH 里 `whoami.exe` 是 msys 版本。
 - 交互性能测试固定关闭 vsync，`PERF_BASELINE` 必须指向同参数、同环境的报告；不要和其他测试同时跑。性能核加能效核的 CPU 上，渲染进程被排到能效核时 fill、insertText 会慢一倍，数字可疑时用两份构建交替测量再下结论。
+- 后台服务用 `src/background-launch.ts` 启动，不要改回直接 `spawn`：客户端常用 `taskkill /T` 或 Job 结束会话，`detached` 躲不开，服务会被带走。判断有没有脱离不能看 `IsProcessInJob`：有的 Windows 11 版本把整个登录会话放在一个 Job 里。
 - PowerShell 5 读的中文 `.ps1` 文件必须保留 UTF-8 BOM；不要依赖新 PowerShell 语法。
 - `$PSScriptRoot` 默认参数在 PowerShell 5 有兼容问题，依赖它的默认值在函数体或脚本体里设置。
 - `File.Replace` 的 backup 参数不要传 `$null`，PowerShell 5 会转成空字符串；用独立备份路径，成功后删除那一个备份文件。

@@ -297,6 +297,8 @@ DOM 读取与语义定位逻辑构建成独立 bundle，经 `Page.createIsolated
 
 安装管理使用独立 SQLite 互斥，进程退出后由系统释放。被中途结束的管理进程留下的 `manage.lock` 由下一个管理操作在互斥里接管，并重新登记桌面设置入口（0.3.35 起）。升级、回滚和恢复另记维护阶段；`recover-lock` 根据活动版本和只读数据格式检查决定回退或向前完成。若状态损坏或无法安全判定，拒绝继续，不能用旧库覆盖。后台工作进程有随机令牌鉴权的私有回环控制口，管理操作同时核对安装和进程身份，不只按进程号结束进程。控制口取 49152 起的高位随机端口，不用 `port=0`：动态端口段从 1024 起的电脑上，系统可能分到 5060、6000 这类 `fetch` 拒绝连接的端口，管理命令就再也够不着服务（0.3.29 起）。
 
+Windows 上由 WMI 起一个中转进程，它起服务、交回 PID 后退出（0.3.36 起）。客户端结束会话时常按父子关系（`taskkill /T`）或 Job 结束整棵进程树，`detached` 躲不开，直接起的服务会被一起带走。WMI 用不了时直接起中转进程，服务日志里有记录，这时 Job 结束仍会带走服务。
+
 Windows 可选独立包自带 Node、生产依赖和 .NET 启动器，稳定入口选择独立版本目录。升级、回滚保留数据、撤销状态与未知操作记录；卸载先检查占用再移除程序，保留数据。文件校验只能发现损坏，不能代替发布者签名。
 
 客户端能力清单集中在 `src/client-types.ts`。接入复用检测、独立凭据、真实 MCP 预检、备份、局部合并和恢复：
@@ -336,6 +338,7 @@ Windows 可选独立包自带 Node、生产依赖和 .NET 启动器，稳定入�
 | `src/mcp-bridge.ts` | 同机 stdio → HTTP MCP 帧转发 |
 | `src/npm-cli.ts`、`src/npm-runtime.ts`、`src/npm-worker.ts`、`src/npm-update.ts` | npm 管理命令、home 与版本快照、私有控制口、下载升级 |
 | `src/management-lock.ts`、`src/state-compatibility.ts`、`src/autostart.ts` | 安装互斥、只读格式探测、Linux 开机启动 |
+| `src/background-launch.ts`、`src/background-relay.ts` | 启动后台服务；Windows 上脱离启动它的会话 |
 | `src/extension-download.ts`、`src/zip.ts` | 生成带服务地址但不含配对密钥的扩展 ZIP |
 | `extension/background.ts`、`extension/bridge-auth.ts`、`extension/options.ts`、`extension/service-probe.ts` | 扩展身份与连接、握手、设置页、打开管理页前的连接检查 |
 | `extension/executor.ts`、`extension/window-lock.ts` | Chrome API/CDP 执行与同窗口视觉队列 |
