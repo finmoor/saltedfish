@@ -167,7 +167,9 @@ async function main(){
     if(network.serviceUrl&&terminal)console.log('Chrome 在别的电脑上时不用这个目录：在管理页“浏览器”里下载扩展 ZIP，或者从 GitHub Releases 下载，解压后加载。');
     const connecting=!noStart&&!noConnect&&connectWanted(args);
     if(connecting)await runCore(home,'local',['connect',...args]);else noArgs(args);
-    if(!noStart&&await autostartState()==='off'&&(autostart||terminal&&await askAutostart())){const warning=await enableAutostart(home);if(warning)console.error(warning);}
+    const boot=noStart?undefined:await autostartState(home);
+    if(boot==='off'&&(autostart||terminal&&await askAutostart())){const warning=await enableAutostart(home);if(warning)console.error(warning);}
+    if(boot==='other'&&autostart)console.error('没有开启开机自动启动：这项设置属于这台电脑上的另一个 SaltedFish 安装。');
     // connect 的结果（接入、取消、没检测到）它自己打印过了，这里只给接下来要做的，不重复说接入。
     if(!connecting||terminal)console.log(`${terminal?'\n':''}${connecting?'下一步：运行 saltedfish dashboard，在管理页配对浏览器。上面接入了的 Agent 新开会话就能用；没接入或取消了的，之后运行 saltedfish connect。':'下一步：运行 saltedfish dashboard，在管理页配对浏览器；要接入这台电脑上的 Agent，运行 saltedfish connect，或在管理页“Agent 连接”里生成配置。'}`);return;
   }
@@ -196,7 +198,7 @@ async function main(){
     });
     console.log(JSON.stringify(result));return;
   }
-  if(command==='status'||command==='doctor') {noArgs(args);const report={product:'SaltedFish',packageVersion:VERSION,active:await active(home),home,autostart:await autostartState(),...await diagnose(home)};
+  if(command==='status'||command==='doctor') {noArgs(args);const report={product:'SaltedFish',packageVersion:VERSION,active:await active(home),home,autostart:await autostartState(home),...await diagnose(home)};
     // 终端里给人看，管道和脚本继续拿 JSON。
     console.log(terminalOutput()?statusText(report,{address:await serviceAddressOf(home),doctor:command==='doctor'}):JSON.stringify(report,null,2));return;}
   if(command==='logs'){await logTail(home,role,args);return;}
@@ -217,7 +219,7 @@ async function main(){
       const config=await desktopConfig(home);
       try{if(config){await unregisterDesktopLaunch(config,{validateOnly:true});await unregisterNativeSettings(config,{validateOnly:true});await unregisterNativeSettings(config);await unregisterDesktopLaunch(config);}return await switchVersion(home,command==='upgrade'?VERSION:old.previous!);}finally{await synchronizeDesktop(home);}});
     // 终端里给人看，管道和脚本继续拿 JSON。
-    const current=await active(home),terminal=!!process.stdin.isTTY&&!!process.stdout.isTTY,boot=await autostartState();
+    const current=await active(home),terminal=!!process.stdin.isTTY&&!!process.stdout.isTTY,boot=await autostartState(home);
     console.log(terminal?switchResult(command,current,clients,outcome.launcher):JSON.stringify({home,active:current,clients,...(outcome.launcher&&outcome.launcher!=='current'?{launcher:outcome.launcher}:{})}));
     // 换过 Node 时开机入口要跟着改。
     if(boot==='on')await enableAutostart(home).catch(error=>console.error(error instanceof Error?error.message:'开机自动启动的配置没有更新。'));
@@ -229,9 +231,9 @@ async function main(){
     const action=args.shift();noArgs(args);
     if(action==='run'){await runAutostart(home);return;}
     if(!['on','off','status'].includes(action!))throw new Error('用法：saltedfish autostart on | off | status');
-    const state=await autostartState();
+    const state=await autostartState(home);
     if(state==='unsupported'&&process.platform!=='linux'){console.log('这台电脑打开 Agent 时会自动启动服务，不用设置。');return;}
-    if(action==='status'){console.log(`开机自动启动：${state==='on'?'开启':state==='off'?'关闭':'这台电脑没有 systemd'}`);return;}
+    if(action==='status'){console.log(`开机自动启动：${{on:'开启',off:'关闭',other:'关闭（这项设置属于这台电脑上的另一个 SaltedFish 安装）',unsupported:'这台电脑没有 systemd'}[state]}`);return;}
     if(action==='off'){await disableAutostart(home);console.log('已关闭开机自动启动，服务继续运行。');return;}
     const warning=await enableAutostart(home);console.log(`已开启开机自动启动。${warning??''}`);return;
   }

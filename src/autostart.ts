@@ -31,14 +31,18 @@ export function autostartUnit(home: string, host: Pick<AutostartHost, 'system' |
     '[Install]', `WantedBy=${host.system ? 'multi-user.target' : 'default.target'}`, '',
   ].join('\n');
 }
+const ownedBy = (home: string, unit: string) => unit.includes(quote(launcher(home)));
 async function installedUnit(home: string, host: AutostartHost) {
   const file = path.join(host.directory, UNIT);
   const current = await readFile(file, 'utf8').catch((error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') return undefined; throw error; });
-  if (current !== undefined && !current.includes(quote(launcher(home)))) throw new Error(`${file} 属于另一个 SaltedFish 安装，未修改。`);
+  if (current !== undefined && !ownedBy(home, current)) throw new Error(`${file} 属于另一个 SaltedFish 安装，未修改。`);
   return { file, current };
 }
-export async function autostartState(host = autostartHost()) {
+// other：单元属于这台电脑上的另一个安装，开机起来的不是这一个，这里也改不了。
+export async function autostartState(home: string, host = autostartHost()) {
   if (!await host.supported()) return 'unsupported' as const;
+  const unit = await readFile(path.join(host.directory, UNIT), 'utf8').catch(() => undefined);
+  if (unit !== undefined && !ownedBy(home, unit)) return 'other' as const;
   return await host.systemctl('is-enabled', UNIT).then(output => output.trim() === 'enabled', () => false) ? 'on' as const : 'off' as const;
 }
 export async function enableAutostart(home: string, host = autostartHost()) {

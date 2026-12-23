@@ -37,12 +37,13 @@ test('路径里的空格和 % 按 systemd 的写法转义', () => {
 });
 
 test('开启写入单元并启用，内容没变不重新加载', () => host(async ({ fake, calls, home, unit }) => {
-  assert.equal(await autostartState(fake), 'off');
+  assert.equal(await autostartState(home, fake), 'off');
   await enableAutostart(home, fake);
   assert.equal(await readFile(unit, 'utf8'), autostartUnit(home, fake));
   assert.deepEqual(calls.splice(0).filter(call => !call.startsWith('is-enabled')), ['daemon-reload', `enable --now ${UNIT}`]);
   await enableAutostart(home, fake);
   assert.deepEqual(calls, [`enable --now ${UNIT}`], '已经一样就不 daemon-reload');
+  assert.equal(await autostartState(home, { ...fake, systemctl: async () => 'enabled\n' }), 'on');
 }));
 
 test('换了 Node 再开启：改写入口', () => host(async ({ fake, calls, home, unit }) => {
@@ -61,6 +62,7 @@ test('别的安装写的单元不覆盖、不删除', () => host(async ({ fake, 
   await assert.rejects(enableAutostart(home, fake), /另一个 SaltedFish 安装/);
   await assert.rejects(disableAutostart(home, fake), /另一个 SaltedFish 安装/);
   assert.ok((await readFile(unit, 'utf8')).includes('/other/launcher.mjs')); assert.deepEqual(calls, []);
+  assert.equal(await autostartState(home, { ...fake, systemctl: async () => 'enabled\n' }), 'other', '开机起来的是别的安装，不能算这个安装开着');
 }));
 
 test('关闭移除单元；没开过时什么都不做', () => host(async ({ fake, calls, home, unit }) => {
@@ -71,7 +73,7 @@ test('关闭移除单元；没开过时什么都不做', () => host(async ({ fak
 }));
 
 test('没有 systemd 时说清楚，不写文件', () => host(async ({ fake, calls, home, unit }) => {
-  assert.equal(await autostartState(fake), 'unsupported');
+  assert.equal(await autostartState(home, fake), 'unsupported');
   await assert.rejects(enableAutostart(home, fake), /没有 systemd/);
   await disableAutostart(home, fake);
   assert.deepEqual(calls, []); await assert.rejects(readFile(unit), { code: 'ENOENT' });

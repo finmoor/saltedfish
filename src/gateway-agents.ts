@@ -9,6 +9,7 @@ import { BrowserError, NOT_DISPATCHED } from './shared.js';
 import { CODEX_TOOL_SCHEMA_MAX_BYTES, MCP_NAME, openCodeConfig, withCatalogRevision } from './client-config.js';
 import { mergeCodex } from './codex-config.js';
 import { validateGatewayTls } from './gateway-tls.js';
+import { renameFile, retryFile } from './npm-runtime.js';
 
 export const gatewayAgentsHelp = 'agents list | agents add --name NAME --device UUID (--profiles UUID,UUID | --all-profiles) [--read-only] [--url https://HOST:PORT]';
 const addInput = z.object({
@@ -120,10 +121,14 @@ export async function addGatewayAgent(directory: string, input: unknown, invocat
       try {
         for (const [name, content] of Object.entries(contents)) await writePrivate(path.join(staging, name), content);
         if (await realpath(directory) !== canonical || await realpath(root) !== root || !await configurationUnchanged(file, original, metadata)) fail('GATEWAY_CONFIG_CHANGED', '配置或凭据目录在预检后发生变化，未覆盖现有授权。');
-        await rename(staging, destination); folder = destination;
+        await renameFile(staging, destination); folder = destination;
         await writePrivate(temporary, stringify(next), metadata);
-        if (!await configurationUnchanged(file, original, metadata)) fail('GATEWAY_CONFIG_CHANGED', '配置已被其他程序修改，未覆盖。');
-        await rename(temporary, file); committed = true;
+        // Windows 上别的进程（运行中的网关、另一个 CLI）正读着它时换不上去，稍后再试；每次都重新核对，不盖掉别人的修改。
+        await retryFile(async () => {
+          if (!await configurationUnchanged(file, original, metadata)) fail('GATEWAY_CONFIG_CHANGED', '配置已被其他程序修改，未覆盖。');
+          await rename(temporary, file);
+        });
+        committed = true;
         return { agentId: id, name: value.name, deviceId: value.deviceId, profiles: value.profiles, readOnly: value.readOnly, mcpUrl: endpoint,
           credentialDirectory: destination, tokenFile: path.join(destination, 'agent.token'),
           clientFiles: { codex: path.join(destination, 'codex-remote.toml'), claude: path.join(destination, 'claude-remote.json'), opencode: path.join(destination, 'opencode-remote.json') },

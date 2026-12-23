@@ -8,7 +8,7 @@ import { pathToFileURL } from 'node:url';
 import path from 'node:path';
 import { active, recoverLock, saveActive, withLock } from '../src/npm-runtime.js';
 import * as runtime from '../src/npm-runtime.js';
-import { testDirectory } from './helpers.js';
+import { holdFile, testDirectory } from './helpers.js';
 import { projectDir } from '../src/config.js';
 import { createServer } from 'node:http';
 import { freePort } from './helpers.js';
@@ -217,15 +217,6 @@ test('写入管理锁失败（磁盘写满）不留下空锁文件', async () =>
     await assert.rejects(access(lock), '写锁失败后不能遗留空 manage.lock');
   } finally { handlePrototype.writeFile = original; await temp.cleanup(); }
 });
-
-// Windows 上杀毒软件/索引器会短暂占住文件；PowerShell 子进程以不共享删除的方式打开文件，复现这种瞬时共享冲突。
-// 用 Thread.Sleep 不用 Start-Sleep：后者首次调用要加载模块，全量测试并行时 350ms 实际占住 800ms，超出重试预算（约 620ms）。
-async function holdFile(file: string, milliseconds: number) {
-  const child = spawn('powershell.exe', ['-NoProfile', '-Command', `$h=[IO.File]::Open($env:SALTEDFISH_LOCK_FILE,[IO.FileMode]::Open,[IO.FileAccess]::Read,[IO.FileShare]::ReadWrite); try { [Console]::WriteLine('locked'); [Console]::Out.Flush(); [Threading.Thread]::Sleep(${milliseconds}) } finally { $h.Dispose() }`], { windowsHide: true, env: { ...process.env, SALTEDFISH_LOCK_FILE: file }, stdio: ['ignore', 'pipe', 'pipe'] });
-  const done = new Promise<number | null>((resolve, reject) => { child.once('close', resolve); child.once('error', reject); });
-  await new Promise<void>((resolve, reject) => { child.stdout.once('data', () => resolve()); child.once('error', reject); child.once('exit', code => reject(new Error(`file-lock fixture exited ${code}`))); });
-  return { done };
-}
 
 test('维护标记被短暂占用：recover-lock 有限重试后收尾，而不是误报失败', { skip: process.platform !== 'win32' }, async () => {
   const temp = await homeFixture(), marker = path.join(temp.directory, 'maintenance');

@@ -12,7 +12,7 @@ import { addGatewayAgent, gatewayAgentsCommand, listGatewayAgents } from '../src
 import { startGateway, GatewayConfig } from '../src/remote-gateway.js';
 import { gatewayClientSetup } from '../src/gateway-setup.js';
 import { parseCodex } from '../src/codex-config.js';
-import { testDirectory, fixture, fakeProfile, freePort } from './helpers.js';
+import { testDirectory, fixture, fakeProfile, freePort, holdFile } from './helpers.js';
 import { projectDir } from '../src/config.js';
 import { createTestCertificate } from './fixtures/test-certificate.js';
 import { pathToFileURL } from 'node:url';
@@ -143,6 +143,24 @@ test('两个 CLI 同时新增不会丢失授权，锁冲突可明确重试，不
     assert.deepEqual(updated.agents.slice(2).map((agent: any) => agent.label).sort(), ['first', 'second']);
     assert.equal(new Set(updated.agents.map((agent: any) => agent.token)).size, 4);
     const folders = await readdir(path.join(temp.directory, 'agents')); assert.equal(folders.length, 2); assert.ok(folders.every(name => !name.startsWith('.')));
+  } finally { await temp.cleanup(); }
+});
+
+test('gateway.json 被短暂占用：有限重试后写入授权；等的时候被别人改了就不覆盖', { skip: process.platform !== 'win32' }, async () => {
+  const temp = await testDirectory();
+  try {
+    const { device } = await setup(temp.directory), file = path.join(temp.directory, 'gateway.json');
+    const add = (name: string) => addGatewayAgent(temp.directory, { name, deviceId: device.id, profiles: '*' });
+    const held = await holdFile(file, 250);
+    await add('held'); assert.equal(await held.done, 0);
+    const saved = await json(file); assert.ok(saved.agents.some((agent: any) => agent.label === 'held'));
+    // 占用方允许别人写：临时文件写好、正等着换上去时，别的程序改了内容。
+    const again = await holdFile(file, 1500), pending = assert.rejects(add('late'), { code: 'GATEWAY_CONFIG_CHANGED' });
+    while (!(await readdir(temp.directory)).some(name => name.startsWith('.gateway-agents-'))) await new Promise(resolve => setTimeout(resolve, 5));
+    await writeFile(file, JSON.stringify(saved));
+    await pending; assert.equal(await again.done, 0);
+    assert.deepEqual((await json(file)).agents, saved.agents);
+    assert.ok((await readdir(path.join(temp.directory, 'agents'))).every(name => !name.startsWith('.')));
   } finally { await temp.cleanup(); }
 });
 
