@@ -30,6 +30,11 @@ export async function navigationFailed(text:unknown,requested:string|undefined,s
  return new BrowserError('NAVIGATION_FAILED',String(text)+(direct?'':'。导航可能经过重定向，不能证明没有请求发出；先检查页面，不要直接重放。'),direct?{phase:'precondition',outcome:'not_dispatched'}:{phase:'execution',outcome:'unknown'});
 }
 
+// 页面自己接着跳（脚本改 location 或重载、meta refresh、Refresh 头）和服务器重定向是一回事，跟着等最后的页面。
+// 常见的是先给一个很小的校验页，写个 cookie 就 location.reload()，地址不变。浏览器自己的重载不发这个事件。
+// 点链接、提交表单、别的调试器发起的不算，那是别人在动这个标签页；新文档提交之前旧页面自己要跳的也不算，它不是这次导航带来的。
+const SELF_REDIRECT=new Set(['scriptInitiated','reload','metaTagRefresh','httpHeaderRefresh']),MAX_SELF_REDIRECTS=10;
+
 // load 必须属于这次 Page.navigate 的 loader；tabs.complete 可能仍描述旧文档。
 export async function navigatePage(options:NavigationOptions):Promise<JsonObject>{
  const {send,tab,subscribe,assertActive,deadline}=options,action=options.action??'goto';
@@ -61,7 +66,7 @@ export async function navigatePage(options:NavigationOptions):Promise<JsonObject
   if(!options.wait){if(options.prepare){await guarded(options.prepare());check();}dispatched=true;const result=await guarded(send(method,params));if(result.errorText)throw await navigationFailed(result.errorText,action==='goto'?url:undefined,(m,p)=>guarded(send(m,p)));return action==='goto'?result:{action,dispatched:true,...result};}
   await guarded(send('Page.setLifecycleEventsEnabled',{enabled:true}));
   const initial=(await guarded(send('Page.getFrameTree'))).frameTree as {frame:JsonObject};
-  const frameId=String(initial.frame.id),loaded=new Set<string>(),restored=new Set<string>();let committedLoader:string|undefined,sameDocument=false;
+  const frameId=String(initial.frame.id),loaded=new Set<string>(),restored=new Set<string>();let committedLoader:string|undefined,sameDocument=false,selfRedirect=false,redirects=0;
   remove=subscribe((method,params)=>{
    if(method==='connection.closed'){reject(new BrowserError('CONNECTION_CHANGED','导航等待时调试连接已关闭；导航可能已经生效。'));return;}
    if(!dispatched)return;
@@ -72,6 +77,7 @@ export async function navigatePage(options:NavigationOptions):Promise<JsonObject
    }
    if(method==='Page.frameNavigated'&&(params.frame as JsonObject)?.id===frameId){committedLoader=String((params.frame as JsonObject).loaderId);if(params.type==='BackForwardCacheRestore')restored.add(committedLoader);}
    if(method==='Page.navigatedWithinDocument'&&params.frameId===frameId)sameDocument=true;
+   if(method==='Page.frameRequestedNavigation'&&params.frameId===frameId&&committedLoader&&!['newTab','newWindow','download'].includes(String(params.disposition)))selfRedirect=SELF_REDIRECT.has(String(params.reason));
    if(['Page.lifecycleEvent','Page.frameNavigated','Page.navigatedWithinDocument','tabs.updated'].includes(method)){revision++;wake?.();}
   });
   if(options.prepare)await guarded(options.prepare());
@@ -81,21 +87,23 @@ export async function navigatePage(options:NavigationOptions):Promise<JsonObject
   if(result.isDownload)throw new BrowserError('NAVIGATION_DOWNLOAD','本次导航转为下载；请检查下载记录，不重放导航。');
   if(action==='goto'&&result.frameId!==frameId)throw new BrowserError('NAVIGATION_CHANGED','导航目标frame已改变，不能确认原目标完成。');
   let loader=typeof result.loaderId==='string'?result.loaderId:undefined;
+  const follow=()=>{if(!committedLoader||!selfRedirect||redirects>=MAX_SELF_REDIRECTS)return false;loader=committedLoader;selfRedirect=false;redirects++;return true;};
   while(true){
    check();const observedRevision=revision;
    if(action!=='goto'&&!loader&&committedLoader)loader=committedLoader;
-   if(loader&&committedLoader&&committedLoader!==loader)throw new BrowserError('NAVIGATION_CHANGED','另一次导航替换了本次文档；先检查当前页面。');
+   if(loader&&committedLoader&&committedLoader!==loader&&!follow())throw new BrowserError('NAVIGATION_CHANGED','另一次导航替换了本次文档；先检查当前页面。');
    // 没有 loaderId 表示同文档导航：核对原 loader 和目标 URL，不等待不存在的新 load。
    const ready=action==='goto'?(!loader||loaded.has(loader)):loader?(loaded.has(loader)||restored.has(loader)):sameDocument&&action!=='reload';
    if(ready){
     const frame=((await guarded(send('Page.getFrameTree'))).frameTree as {frame:JsonObject}).frame;
     const expectedLoader=loader||initial.frame.loaderId;
+    if(frame.id===frameId&&frame.loaderId!==expectedLoader&&committedLoader===frame.loaderId&&follow())continue;
     if(frame.id!==frameId||frame.loaderId!==expectedLoader)throw new BrowserError('NAVIGATION_CHANGED','当前文档与本次导航不一致；先检查实际页面。');
     const current=await guarded(tab());check();
     const documentUrl=String(frame.url||'')+String(frame.urlFragment||'');
-    if(committedLoader&&committedLoader!==expectedLoader)throw new BrowserError('NAVIGATION_CHANGED','读取完成状态时文档又发生变化；先检查实际页面。');
-    if(historyId!==undefined){const history=await guarded(send('Page.getNavigationHistory')),entries=history.entries as {id:number}[];if(entries[Number(history.currentIndex)]?.id!==historyId)throw new BrowserError('NAVIGATION_CHANGED','历史位置已被另一导航改变；先检查实际页面。');}
-    if(current.status==='complete'&&current.url===documentUrl&&(loader||documentUrl===new URL(String(url)).href))return action==='goto'?current:{...current,action};
+    if(committedLoader&&committedLoader!==expectedLoader){if(follow())continue;throw new BrowserError('NAVIGATION_CHANGED','读取完成状态时文档又发生变化；先检查实际页面。');}
+    if(historyId!==undefined&&!redirects){const history=await guarded(send('Page.getNavigationHistory')),entries=history.entries as {id:number}[];if(entries[Number(history.currentIndex)]?.id!==historyId)throw new BrowserError('NAVIGATION_CHANGED','历史位置已被另一导航改变；先检查实际页面。');}
+    if(current.status==='complete'&&current.url===documentUrl&&(loader||documentUrl===new URL(String(url)).href))return {...current,...(action==='goto'?{}:{action}),...(redirects?{redirectedByPage:true}:{})};
    }
    if(revision===observedRevision)await guarded(new Promise<void>(resolve=>{wake=resolve;}));
    wake=undefined;

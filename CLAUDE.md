@@ -69,6 +69,7 @@ npm run test:ui
 | `src/extension-download.ts` / `zip.ts` | 管理页下载的扩展 ZIP，运行时写入服务地址（不含令牌） |
 | `src/tasks.ts` / `task-limits.ts` | 账号队列、步骤历史、流程参数预览与预算 |
 | `src/workflow-store.ts` / `src/recovery.ts` | 流程事务/版本/归档、故障恢复建议 |
+| `src/host-load.ts` | 浏览器同机、CPU 占满时的超时，在报错里写明占用和 Chrome 启动参数 |
 | `src/client-setup.ts` / `client-config.ts` / `client-document.ts` / `codex-config.ts` | 接入向导；JSONC/TOML 局部合并与统一格式判定、备份/验证/恢复 |
 | `src/client-types.ts` / `client-paths.ts` | 八客户端能力清单、配置优先级与 Desktop 商店版数据目录定位 |
 | `src/client-permissions.ts` / `client-credentials.ts` | Claude Code、CodeBuddy 和 agy 的审批规则；按客户端名建或沿用的独立凭据，命令行和服务进程共用 |

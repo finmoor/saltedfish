@@ -6,7 +6,10 @@ interface Snapshot { id:string;key:string;time:number;size:number;items:Map<stri
 interface PageState { id:string;nextId:number;elements:Map<string,Element>;refs:WeakMap<Element,string>;snapshots:Map<string,Snapshot>;removed:Set<string> }
 const normalize=(value:unknown)=>String(value??'').replace(/\s+/g,' ').trim();
 // 比较文字用：全角半角、兼容字符按 NFKC 归一（“（65）”和“(65)”算一样），空白合并。只用来比，不改返回给调用方的文字。
-const fold=(value:unknown)=>String(value??'').normalize('NFKC').replace(/\s+/g,' ').trim();
+// 富文本编辑器常自己塞零宽字符来放光标（有的每行末尾都带一个 U+200B）：看不见，也不是内容，取值和比较时去掉，否则填对了也被判成对不上。
+// 拼表情的零宽连接符 U+200D 是内容，留着。
+const CARET_HOLDERS=/[\u200b\u2060\ufeff]/g;
+const fold=(value:unknown)=>String(value??'').normalize('NFKC').replace(CARET_HOLDERS,'').replace(/\s+/g,' ').trim();
 const makeId=()=>crypto.randomUUID?.()||`${Date.now().toString(36)}-${Math.random().toString(36).slice(2)}`;
 // 文档标识进每个 ref，要短；http 页面没有 randomUUID，用 getRandomValues，只需在同一标签页的文档之间不重复。
 const shortId=()=>crypto.getRandomValues(new Uint32Array(1))[0]!.toString(36).padStart(7,'0');
@@ -28,6 +31,7 @@ function pageState():PageState {
 export const documentId=()=>pageState().id;
 export const elementRef=(element:Element)=>remember(element,pageState());
 export function assertFocused(element:Element) {let active:Element|null=document.activeElement;while(active?.shadowRoot?.activeElement)active=active.shadowRoot.activeElement;if(active!==element||!element.isConnected)fail('FOCUS_CHANGED','焦点或目标在聚焦后变化，未继续输入。');}
+export const editorPlain=(text:string)=>text.replace(/\u00a0/g,' ').replace(CARET_HOLDERS,'');
 function editorText(element:HTMLElement):string {
  const lines:string[]=[];let inline='',hasInline=false,inlineTail:Node|undefined;
  const tail=(node:Node):Node=>node.lastChild?tail(node.lastChild):node;
@@ -40,7 +44,7 @@ function editorText(element:HTMLElement):string {
   if(['block','list-item','flex','grid','table','flow-root'].includes(css.display)){flush();lines.push(editorText(node));}
   else{inline+=node.innerText;hasInline=true;inlineTail=node;}
  }
- flush();return lines.join('\n').replace(/\u00a0/g,' ');
+ flush();return editorPlain(lines.join('\n'));
 }
 export function editableValue(element:Element):string {
  if(element instanceof HTMLInputElement||element instanceof HTMLTextAreaElement||element instanceof HTMLSelectElement)return element.value;
@@ -125,7 +129,7 @@ function elementMatches(element:Element,options:any,semanticState:boolean):boole
  if(expected==='enabled'&&state.disabled||expected==='disabled'&&!state.disabled||expected==='editable'&&(state.disabled||state.readOnly||!browserEditable(element))||expected==='checked'&&checked!==true||expected==='unchecked'&&checked!==false)return false;
  if(options.textContains&&!fold(element.textContent).includes(fold(options.textContains)))return false;
  if(options.textMatches&&!textMatches(element.textContent,options.textMatches))return false;
- if(options.valueEquals!==undefined){let expected=String(options.valueEquals);if(element instanceof HTMLTextAreaElement||(element as HTMLElement).isContentEditable)expected=expected.replace(/\r\n?/g,'\n');if((element as HTMLElement).isContentEditable)expected=expected.replace(/\u00a0/g,' ');if(editableValue(element)!==expected)return false;}
+ if(options.valueEquals!==undefined){let expected=String(options.valueEquals);if(element instanceof HTMLTextAreaElement||(element as HTMLElement).isContentEditable)expected=expected.replace(/\r\n?/g,'\n');if((element as HTMLElement).isContentEditable)expected=editorPlain(expected);if(editableValue(element)!==expected)return false;}
  if(options.fileCount!==undefined&&(!(element instanceof HTMLInputElement)||element.type!=='file'||element.files?.length!==options.fileCount))return false;
  if(options.attribute&&element.getAttribute(options.attribute.name)!==options.attribute.value)return false;
  return true;

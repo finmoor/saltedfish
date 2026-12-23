@@ -85,7 +85,7 @@ export async function textInput(args:JsonObject,access:Access):Promise<unknown>{
  }
  if(fill){
   // 值核验本身证明文字落在原字段；焦点/可编辑状态在派发后可以合法变化，只如实报告，不判失败。
-  const settled=await evaluate(inputSettledExpression(args,prepared,`if(FengPage.editableValue(element)!==${JSON.stringify(prepared.richText?text.replace(/\u00a0/g,' '):text)})FengPage.fail('EDIT_NOT_APPLIED','浏览器编辑后的值与请求不同；可能被页面取消或转换。先检查，不重试。');let focused=true;try{FengPage.assertFocused(element);}catch{focused=false;}return {focused};`),args) as {focused:boolean};
+  const settled=await evaluate(inputSettledExpression(args,prepared,`if(FengPage.editableValue(element)!==${prepared.richText?`FengPage.editorPlain(${JSON.stringify(text)})`:JSON.stringify(text)})FengPage.fail('EDIT_NOT_APPLIED','浏览器编辑后的值与请求不同；可能被页面取消或转换。先检查，不重试。');let focused=true;try{FengPage.assertFocused(element);}catch{focused=false;}return {focused};`),args) as {focused:boolean};
   return {filled:true,mode:'input',verified:true,...(settled.focused?{}:{focusVerified:false,note:FILL_FOCUS_LEFT})};
  }
  // type 没有值核验：派发后只观察焦点并如实报告。无法区分“写对了随后页面跳走”和“写错了字段”，所以不整体判失败（那会隔离标签页）；

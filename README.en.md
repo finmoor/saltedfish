@@ -224,6 +224,7 @@ See [PRIVACY.md](PRIVACY.md). Please report vulnerabilities privately as describ
 - No automation guarantees for Chrome internal pages, other extensions' pages, native OS windows, CAPTCHAs or OS permission dialogs.
 - Web pages can observe the DOM and input events; SaltedFish does not promise that sites cannot tell automation apart from a person.
 - While an agent is connected, Chrome shows a "being debugged" bar on every tab. Starting Chrome with `--silent-debugger-extension-api` removes it; see [removing the bar](docs/npm.md#去掉正在调试此浏览器提示条) (Chinese) for how and the trade-offs.
+- When the CPU is fully busy, actions in background tabs can stall until they time out, because Chrome gives background pages the lowest priority. A Chrome startup switch avoids it; see [when the computer is busy](docs/npm.md#电脑很忙时agent-的标签页卡住) (Chinese).
 - Chrome's debugger API can conflict with DevTools and other extensions, and some CDP domains are not available to extensions.
 - Actions that were already sent cannot be undone. Editing the page by hand while a task runs can affect the result; pause the extension before taking over.
 

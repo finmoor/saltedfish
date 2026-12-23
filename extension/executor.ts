@@ -479,7 +479,7 @@ export async function execute(operation: string, args: JsonObject, deadline: num
 }
 
 // 答完“离开”后标签页多半跳走或关掉；关窗口要几百毫秒才从标签页列表里消失。
-const TAB_GONE_MS = 1500, LEAVE_GRACE_MS = 5000, REMOVE_RETRY_MS = 600, STUCK_COVER_MS = 2500, FIRST_FRAME_MS = 300, SETTLE_FRAMES_MS = 300;
+const TAB_GONE_MS = 1500, LEAVE_GRACE_MS = 5000, REMOVE_RETRY_MS = 600, CLOSE_CONNECT_MS = 5000, STUCK_COVER_MS = 2500, FIRST_FRAME_MS = 300, SETTLE_FRAMES_MS = 300;
 // 标签页在加载新文档说明是跳转、不是关窗口，不用再等。
 async function closedWithin(tabId: number, until: number) {
   for (;;) {
@@ -603,7 +603,10 @@ async function dispatchOperation(operation: string, args: JsonObject, deadline: 
       }
     };
     // 先连上这个标签页才看得到页面问“确定离开吗”：不带 accept 时停下报 DIALOG_OPEN，而不是一直等一个看不见的框。连不上（已经关了、连不上的页面）就照常关。
-    await ensure(tabId).catch(() => {});
+    // 页面没反应时（死循环、CPU 占满时一直没轮到它）连接完不成，等下去只会卡到期限：断开调试，让 Chrome 按“页面无响应”关掉。用户自己点叉也是这样，它只等不到 1 秒。
+    const connecting = ensure(tabId).then(() => true, () => true), unresponsive = !await Promise.race([connecting, sleep(CLOSE_CONNECT_MS).then(() => false)]);
+    if (unresponsive) await Promise.race([detachTab(tabId).catch(() => {}), sleep(WATCHDOG_GRACE_MS)]);
+    const told = unresponsive ? { unresponsive: true } : {};
     // 关之前页面已经开着弹窗（点了“退出”，框在动作返回后才弹）：chrome.tabs.remove 会一直等这个没人答的框，所以先处理它。
     const open = dialogs.current(tabId);
     if (open) {
@@ -614,9 +617,9 @@ async function dispatchOperation(operation: string, args: JsonObject, deadline: 
       await dialogs.leaving(tabId, close);
       return { closed: true, beforeUnload: 'accepted' };
     }
-    if (args.beforeUnload !== 'accept') { await close(); return { closed: true, ...(gone ? { alreadyClosed: true } : {}) }; }
+    if (args.beforeUnload !== 'accept') { await close(); return { closed: true, ...told, ...(gone ? { alreadyClosed: true } : {}) }; }
     const { accepted } = await dialogs.leaving(tabId, close);
-    return { closed: true, ...(gone ? { alreadyClosed: true } : {}), ...(accepted ? { beforeUnload: 'accepted' } : {}) };
+    return { closed: true, ...told, ...(gone ? { alreadyClosed: true } : {}), ...(accepted ? { beforeUnload: 'accepted' } : {}) };
   }
   // 内存紧张时 Chrome 会丢弃后台标签页，上传和页面里的作业就断了；keep 时关掉自动丢弃。
   if (operation === 'tabs.keep') {
@@ -933,6 +936,15 @@ async function screenshot(tabId: number, args: JsonObject, deadline: number) {
   return { mimeType: 'image/png', data, coordinates: { cssPixels: true, ...located, ...(scale !== 1 ? { scale } : {}) } };
 }
 
+// 很多上传组件收下文件就当场清空文件框（好让同一个文件能再选一次），设完再读是空的，会被当成没设上。
+// 所以设之前在隔离世界里听着 input、change，记下页面处理之前文件框里有什么；页面看不到这两个监听。change 传不出 shadow DOM，文件框自己身上也听一份。
+const WATCH_FILES = `function(){
+  const list=()=>Array.from(this.files||[],f=>({name:f.name,size:f.size}));let taken=[];
+  const note=()=>{if(!taken.length)taken=list();},targets=[window,this],types=['input','change'];
+  for(const target of targets)for(const type of types)target.addEventListener(type,note,true);
+  return {read(){for(const target of targets)for(const type of types)target.removeEventListener(type,note,true);const now=list();return now.length?{files:now,cleared:false}:{files:taken,cleared:taken.length>0};}};
+}`;
+
 // 把文件设进已经确定的那个文件框（args.ref），读回文件名和大小。
 async function setUploadFiles(tabId:number,args:JsonObject,prepared:{input?:JsonObject},deadline:number,epoch:number){
   const sessionId=args.sessionId as string|undefined;
@@ -940,12 +952,14 @@ async function setUploadFiles(tabId:number,args:JsonObject,prepared:{input?:Json
   if (!remote.objectId) throw new BrowserError('ELEMENT_NOT_FOUND', '未找到文件输入框。');
   try { dialogs.assert(tabId); if(epoch!==controlEpoch||Date.now()>deadline)throw new BrowserError('CANCELLED','控制已失效，未写入文件输入框。',NOT_DISPATCHED);
     if(args.fileIds){const result=await uploadContent(args.fileIds,String(remote.objectId),(method,params)=>send(tabId,method,params,sessionId),async()=>{dialogs.assert(tabId);if(epoch!==controlEpoch||Date.now()>deadline)throw new BrowserError('CANCELLED','控制已失效，未设置网页文件。',NOT_DISPATCHED);await assertNotAdminPage(tabId,args);});return prepared.input&&result&&typeof result==='object'?{...result as JsonObject,input:prepared.input}:result;}
+    const watched=(await send(tabId,'Runtime.callFunctionOn',{objectId:remote.objectId,functionDeclaration:WATCH_FILES,returnByValue:false},sessionId).catch(()=>undefined) as JsonObject|undefined)?.result as JsonObject|undefined;
     await send(tabId, 'DOM.setFileInputFiles', { files: args.paths, objectId: remote.objectId }, sessionId);
     // 本机路径由 Chrome 自己读：读回文件名和大小，对不上说明路径不在这台电脑或文件被换过，页面可能已经开始处理，按结果不明报告。
-    const listed=await send(tabId,'Runtime.callFunctionOn',{objectId:remote.objectId,functionDeclaration:'function(){return Array.from(this.files||[],f=>({name:f.name,size:f.size}));}',returnByValue:true},sessionId).catch(()=>undefined) as JsonObject|undefined;
-    const files=(listed?.result as JsonObject|undefined)?.value as {name:string;size:number}[]|undefined,expected=args.expectedFiles as {name:string;size:number}[]|undefined;
+    const listed=watched?.objectId?await send(tabId,'Runtime.callFunctionOn',{objectId:watched.objectId,functionDeclaration:'function(){return this.read();}',returnByValue:true},sessionId).catch(()=>undefined) as JsonObject|undefined:undefined;
+    if(watched?.objectId)await send(tabId,'Runtime.releaseObject',{objectId:watched.objectId},sessionId).catch(()=>{});
+    const read=(listed?.result as JsonObject|undefined)?.value as {files:{name:string;size:number}[];cleared:boolean}|undefined,files=read?.files,expected=args.expectedFiles as {name:string;size:number}[]|undefined;
     if(expected&&files&&(files.length!==expected.length||files.some((file,index)=>file.name!==expected[index]!.name||file.size!==expected[index]!.size)))throw new BrowserError('UPLOAD_FILE_MISMATCH','Chrome 读到的文件和服务核对的不一致（名称或大小不同），浏览器可能不在服务这台电脑上。页面可能已开始处理，先核查页面，不要重复上传。',{phase:'execution',outcome:'unknown'});
-    return {...(files?{files}:{}),...(prepared.input?{input:prepared.input}:{})}; }
+    return {...(files?{files}:{}),...(read?.cleared?{cleared:true}:{}),...(prepared.input?{input:prepared.input}:{})}; }
   finally { await send(tabId, 'Runtime.releaseObject', { objectId: remote.objectId }, sessionId).catch(() => {}); }
 }
 
@@ -1253,7 +1267,7 @@ async function actionInput(tabId: number, args: JsonObject, deadline: number, ep
     element.dispatchEvent(new Event('input', { bubbles: true, composed: true }));
     element.dispatchEvent(new Event('change', { bubbles: true }));
     // 页面的 input/change 处理器可能截断、重排或掩码化；派发后回读最终值，对不上不报成功，也不重试。
-    if((element.isContentEditable?element.textContent:element.value)!==value)FengPage.fail('EDIT_NOT_APPLIED','页面在 input/change 处理后改写了值，与请求不同；可能被页面截断或转换。先检查，不重试。');
+    if(element.isContentEditable?FengPage.editorPlain(element.textContent)!==FengPage.editorPlain(value):element.value!==value)FengPage.fail('EDIT_NOT_APPLIED','页面在 input/change 处理后改写了值，与请求不同；可能被页面截断或转换。先检查，不重试。');
     return { filled: true, mode:'setValue',verified:true,inputEventTrusted:false };`), args, deadline);}
   if (args.action === 'select') {assertActive();dialogs.arm(tabId);return evaluateInternal(tabId, elementExpression(args, `
     if (!(element instanceof HTMLSelectElement)) FengPage.fail('NOT_SELECT');

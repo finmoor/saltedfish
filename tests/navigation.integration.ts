@@ -10,6 +10,11 @@ test('navigation completion belongs to the requested document',async t=>{
  const web=createServer((req,res)=>{
   const url=req.url!;hits.set(url,(hits.get(url)||0)+1);
   if(url==='/redirect'){res.writeHead(302,{location:'/final'});res.end();return;}
+  if(url==='/self-script'||url==='/self-twice'){res.setHeader('content-type','text/html');res.end(`<!doctype html><title>Moving</title><script>location.replace('${url==='/self-twice'?'/self-script':'/final'}')</script>`);return;}
+  if(url==='/self-check'){const passed=String(req.headers.cookie||'').includes('checked=1');res.setHeader('content-type','text/html');res.end(passed?'<!doctype html><title>Destination</title><p id="new">new document</p>':'<!doctype html><script>document.cookie="checked=1";location.reload()</script>');return;}
+  if(url==='/self-meta'){res.setHeader('content-type','text/html');res.end('<!doctype html><title>Moving</title><meta http-equiv="refresh" content="0;url=/final">');return;}
+  if(url==='/self-header'){res.writeHead(200,{'content-type':'text/html',refresh:'0;url=/final'});res.end('<!doctype html><title>Moving</title>');return;}
+  if(url==='/busy-link'){res.setHeader('content-type','text/html');res.end('<!doctype html><title>Busy</title><a id="go" href="/final">next</a><script>window.ready=true</script><img src="/asset-never">');return;}
   if(url==='/linked'||url==='/held-link'){res.setHeader('content-type','text/html');res.end(`<!doctype html><title>Links</title><a id="go" href="${url==='/linked'?'/final':'/held'}">next</a>`);return;}
   if(url==='/held'){const timer=setTimeout(()=>{timers.delete(timer);res.setHeader('content-type','text/html');res.end('<!doctype html><title>Held</title><p id="new">new document</p>');},350);timers.add(timer);return;}
   if(url.startsWith('/asset')){if(url.includes('never'))return;const timer=setTimeout(()=>{timers.delete(timer);res.end('asset');},250);timers.add(timer);return;}
@@ -34,6 +39,29 @@ test('navigation completion belongs to the requested document',async t=>{
   const {page,call}=await h.open();
   try{for(const url of ['/normal','/redirect']){const result=await call('chrome_navigate',{url:base+url,timeoutMs:15000});assert.equal(result.status,'complete');assert.equal(result.url,base+(url==='/redirect'?'/final':url));assert.equal(await page.title(),'Destination');}}
   finally{await page.close();}
+ });
+ await t.test('页面自己接着跳（脚本、meta refresh、Refresh 头、连跳两次、校验页重载）：等到最后的页面，不报结果不明',async()=>{
+  const {page,call}=await h.open();
+  try{
+   for(const url of ['/self-script','/self-meta','/self-header','/self-twice']){
+    const result=await call('chrome_navigate',{url:base+url,timeoutMs:15000});
+    assert.deepEqual([result.url,result.status,result.redirectedByPage],[base+'/final','complete',true],url);assert.equal(await page.title(),'Destination',url);
+   }
+   // 校验页写个 cookie 就原地重载：地址没变，文档换了一次；initScript 在最后那份文档里也跑过。
+   const checked=await call('chrome_navigate',{url:base+'/self-check',timeoutMs:15000,initScript:'window.__seen=document.cookie'});
+   assert.deepEqual([checked.url,checked.redirectedByPage],[base+'/self-check',true]);assert.equal(await page.title(),'Destination');assert.match(await page.evaluate(()=>(window as any).__seen),/checked=1/);
+   assert.equal('redirectedByPage' in await call('chrome_navigate',{url:base+'/normal',timeoutMs:15000}),false);
+   await call('chrome_navigate',{url:base+'/self-script',timeoutMs:15000});await call('chrome_navigate',{url:base+'/normal',timeoutMs:15000});
+   const back=await call('chrome_navigate',{action:'back',timeoutMs:15000});assert.equal(back.url,base+'/final');
+  }finally{await page.close();}
+ });
+ await t.test('等加载时有人点了页面上的链接：不是页面自己跳的，照旧报导航被替换',async()=>{
+  const {page,raw,call}=await h.open();
+  try{
+   const waiting=raw('chrome_navigate',{url:base+'/busy-link',timeoutMs:15000});
+   await page.waitForFunction(()=>(window as any).ready===true,{timeout:10000});await page.evaluate(()=>(document.querySelector('#go') as HTMLElement).click());
+   const result=await waiting;assert.equal(result.error?.code,'NAVIGATION_CHANGED',JSON.stringify(result));assert.equal(result.error?.outcome,'unknown');await call('chrome_recover_tab');
+  }finally{await page.close();}
  });
  await t.test('same-document navigation preserves the document and settles without a new loader',async()=>{
   const {page,call}=await h.open();

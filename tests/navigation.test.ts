@@ -33,6 +33,30 @@ test('same-document reply needs no new load and keeps the previous loader',async
 test('a replacement loader cannot satisfy the original navigation',async()=>{
  const f=fixture();const pending=navigatePage(f.options);await pause(10);f.loaded('replacement');await assert.rejects(pending,(e:any)=>e.code==='NAVIGATION_CHANGED');assert.equal(f.listeners,0);
 });
+const requested=(f:ReturnType<typeof fixture>,reason:string,extra:any={})=>f.emit('Page.frameRequestedNavigation',{frameId:'main',reason,url:'https://fixture.invalid/next',disposition:'currentTab',...extra});
+const committed=(f:ReturnType<typeof fixture>,loader:string)=>f.emit('Page.frameNavigated',{frame:{id:'main',loaderId:loader,url:f.options.url}});
+test('页面自己接着跳就跟着等最后的页面，连跳几次也一样，结果标明',async()=>{
+ for(const reason of ['scriptInitiated','reload','metaTagRefresh','httpHeaderRefresh']){
+  const f=fixture();const pending=navigatePage(f.options);await pause(10);committed(f,'new');requested(f,reason);f.options.url='https://fixture.invalid/next';f.loaded('next');
+  const result=await pending;assert.equal(result.redirectedByPage,true,reason);assert.equal(result.url,'https://fixture.invalid/next');assert.equal(f.navigations,1);assert.equal(f.listeners,0);
+ }
+ const f=fixture();const pending=navigatePage(f.options);await pause(10);committed(f,'new');
+ for(const loader of ['b','c']){requested(f,'scriptInitiated');committed(f,loader);await pause(5);}
+ requested(f,'scriptInitiated');f.loaded('d');assert.equal((await pending).redirectedByPage,true);
+ const plain=fixture();const direct=navigatePage(plain.options);await pause(10);plain.loaded();assert.equal('redirectedByPage' in await direct,false);
+});
+test('不是新页面自己跳的照旧报导航被替换：点链接、开新窗口、旧页面抢着跳、子框架、跳个没完',async()=>{
+ const changed=(e:any)=>e.code==='NAVIGATION_CHANGED';
+ for(const [name,play] of [
+  ['点链接',(f:any)=>{committed(f,'new');requested(f,'scriptInitiated');requested(f,'anchorClick');f.loaded('other');}],
+  ['开新窗口',(f:any)=>{committed(f,'new');requested(f,'scriptInitiated',{disposition:'newWindow'});f.loaded('other');}],
+  ['旧页面抢着跳',(f:any)=>{requested(f,'scriptInitiated');f.loaded('other');}],
+  ['子框架',(f:any)=>{committed(f,'new');requested(f,'scriptInitiated',{frameId:'child'});f.loaded('other');}],
+ ] as const){const f=fixture();const pending=navigatePage(f.options);await pause(10);play(f);await assert.rejects(pending,changed,name);assert.equal(f.listeners,0);}
+ const f=fixture();const pending=navigatePage(f.options);pending.catch(()=>{});await pause(10);committed(f,'new');
+ for(let i=0;i<11;i++){requested(f,'scriptInitiated');committed(f,`loop-${i}`);await pause(2);}
+ await assert.rejects(pending,changed,'来回跳');
+});
 test('cancellation also interrupts a pending Page.navigate reply and removes observers',async()=>{
  const f=fixture();let reply!:(r:any)=>void;f.navigate=()=>new Promise(r=>{reply=r;});const pending=navigatePage(f.options);await pause(10);f.cancel();await assert.rejects(pending,(e:any)=>e.code==='CANCELLED');assert.equal(f.listeners,0);assert.equal(f.navigations,1);reply({frameId:'main',loaderId:'new'});await pause(10);assert.equal(f.navigations,1);
 });

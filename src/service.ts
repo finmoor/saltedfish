@@ -26,6 +26,7 @@ import { UploadFetches, uploadFetchSupported } from './upload-fetch.js';
 import { FILE_MAX_BYTES, BROWSER_UPLOAD_BYTES } from './file-limits.js';
 import { IMAGE_OUTPUT, TEXT_OUTPUT, resolveOutputFile, writeOutputFile, type OutputTarget } from './output-files.js';
 import { jobFinishedExpression, jobStatusExpression } from './page-jobs.js';
+import { loadMark, starvedHint } from './host-load.js';
 import { staleCodeHint } from '../ui/extension-version.js';
 
 const MAX_INLINE_IMAGE_BYTES = 10 * 1024 * 1024;
@@ -111,6 +112,7 @@ function screenshotNote(coordinates: JsonObject) {
 
 export class BrowserService {
   readonly broker: Broker;
+  private readonly loadMark = loadMark;
   readonly state: StateStore;
   readonly tasks: TaskManager;
   readonly transfers: FileTransferManager;
@@ -252,6 +254,7 @@ export class BrowserService {
     const execution: { operationId?: string; warnings: ReturnType<typeof errorInfo>[]; uploadReleases?: (()=>void|Promise<void>)[]; uploadedByPath?: { name: string; size: number }[]; uploadedByDownload?: { name: string; size: number }[]; uploads?: UploadRecord[]; output?: OutputTarget; returnImage?: boolean; signal?: AbortSignal } = { warnings: [], ...(signal ? { signal } : {}) };
     const releaseUploads=async()=>{for(const release of execution.uploadReleases?.splice(0)||[])try{await release();}catch{execution.warnings.push({code:'UPLOAD_CLEANUP_FAILED',message:'网页操作不会重试；浏览器暂存将随连接关闭或到期释放。'});}};
     let finishActivity: (()=>void)|undefined, targetProfile: string | undefined;
+    const began = this.loadMark(), hint = (code?: string) => targetProfile && this.broker.profiles.get(targetProfile)?.info.sameMachine ? starvedHint(code, began, this.loadMark()) : '';
     try {
       this.assertRemotePrincipal(principal, deadline);
       const tool = toolMap.get(name);
@@ -307,7 +310,7 @@ export class BrowserService {
         }
         return { ok: !batchFailed, ...metadata, artifact:{artifactId:artifact.artifactId,type:'json'}, ...(batchFailed ? { error: { code: 'BATCH_FAILED', message: '批量任务中途停止，请读取完整结果检查已完成步骤。',phase:(data as any).error?.phase,outcome:(data as any).error?.outcome } } : {}), data: { ...artifact, saved: true, totalCharacters: json.length, preview: json.slice(0, previewLimit), note: '完整结果已保存，使用 chrome_read_result 分页读取。' } };
       }
-      if (batchFailed) return { ok: false, ...metadata, data, error: { code: 'BATCH_FAILED', message: '批量任务中途停止。先检查已完成步骤，禁止整批自动重放。',phase:(data as any).error?.phase,outcome:(data as any).error?.outcome } };
+      if (batchFailed) return { ok: false, ...metadata, data, error: { code: 'BATCH_FAILED', message: `批量任务中途停止。先检查已完成步骤，禁止整批自动重放。${hint((data as any).error?.code)}`,phase:(data as any).error?.phase,outcome:(data as any).error?.outcome } };
       return { ok: true, ...metadata, data };
     } catch (error) {
       const info=error instanceof ZodError?{code:'INVALID_ARGUMENT',message:validationMessage(error.issues),phase:'precondition' as const,outcome:'not_dispatched' as const}:errorInfo(error);
@@ -315,6 +318,7 @@ export class BrowserService {
       if(!info.outcome){info.outcome=execution.operationId?'unknown':'not_dispatched';info.phase=execution.operationId?'execution':'precondition';}
       // 扩展只知道被同名的另一份扩展断开了，服务知道是哪几个配置。
       if (info.code === 'DEBUGGER_CONFLICT' && targetProfile) { const peers = this.extensionPeers(targetProfile); if (peers.length) info.message += ` 这台电脑上扩展 ID 和它不同、现在在线的：${this.peerNames(peers, principal)}。`; }
+      info.message += hint(info.code);
       return { ok: false, ...(execution.operationId ? { operationId: execution.operationId } : {}), error: info, ...(execution.warnings.length ? { warnings: execution.warnings } : {}) };
     } finally {
       finishActivity?.();

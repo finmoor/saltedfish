@@ -58,7 +58,7 @@ MCP 会话第一次 `chrome_new_tab` 或 `chrome_claim_tab` 时建立自己的�
 | `locator.inside` | CSS 范围，可匹配多个根，只在这些根及其后代中找；仍须提供至少一个语义条件 |
 | `scopeSelector` / `scopeRef` | `chrome_inspect`、`chrome_find` 的观察范围，二选一；`scopeSelector` 要求唯一根，`scopeRef` 使用已有引用 |
 
-可访问名称按 AccName 算法计算。定位的文字、名称、标签和占位符比较时合并空白，并按 NFKC 归一化；全角与半角兼容字符可匹配，返回原文不变。`testId` 对应 `data-testid`。
+可访问名称按 AccName 算法计算。定位的文字、名称、标签和占位符比较时合并空白、去掉零宽占位字符，并按 NFKC 归一化；全角与半角兼容字符可匹配，返回原文不变。`testId` 对应 `data-testid`。
 
 `locator.text` 只保留最贴近文字的那一层，不同时返回包含它的外层容器。多个匹配不要猜：先收窄范围或获取候选，再使用 `ref`、`nth`。`AMBIGUOUS_SELECTOR`、`AMBIGUOUS_SCOPE` 的消息最多列出 5 个候选，结构化信息在 `detail.candidates`、`detail.total`。带 `exact:false` 撞上多个、其中正好一个与 `text`、`name`、`label` 一字不差时，消息会提示去掉 `exact:false`，不替调用方选择。
 
@@ -214,7 +214,7 @@ MCP 会话第一次 `chrome_new_tab` 或 `chrome_claim_tab` 时建立自己的�
 
 contenteditable 编辑根未显式写 role 时按 `textbox` 处理，可用 `locator:{role:"textbox"}` 查找。`pageChange` 同样按 textbox 列出。
 
-多行字段将 CRLF、CR 规范为 LF。富文本的值和核验采用编辑行纯文本：块之间换行，行尾维护光标的占位 `br` 不计正文，NBSP 按空格比较，连续空行保留。纯文本核验不代表精确 HTML、样式、编辑器内部模型或服务端已经保存；有这些要求时另行读取和等待。
+多行字段将 CRLF、CR 规范为 LF。富文本的值和核验采用编辑行纯文本：块之间换行，行尾维护光标的占位 `br` 不计正文，NBSP 按空格比较，编辑器自己放光标用的零宽字符（U+200B、U+2060、U+FEFF）不计，连续空行保留。纯文本核验不代表精确 HTML、样式、编辑器内部模型或服务端已经保存；有这些要求时另行读取和等待。
 
 `select`、直接设值、合成粘贴与浏览器组合输入保留各自实际事件语义，不等同于物理键盘、操作系统输入法或真实剪贴板。合成 `input` 可跨 open Shadow DOM，`change` 不跨边界；不改写事件的 `isTrusted`。
 
@@ -261,7 +261,7 @@ contenteditable 编辑根未显式写 role 时按 `textbox` 处理，可用 `loc
 
 `RESULT_UNKNOWN`、`OPERATION_PENDING` 拒绝的是本次新调用，按 `not_dispatched` 返回；旧操作的保护仍在，不因新调用被拒绝而解除。`NAVIGATION_FAILED` 只有能证明失败导航没有经过重定向时才按未派发处理；证据不足仍为 `unknown`。
 
-超时、断线、`SCRIPT_TIMEOUT`、`OPERATION_HUNG` 只表示停止等待，不保证页面里的异步工作也停了。不得自动重放提交、付款、上传或其他业务动作。
+超时、断线、`SCRIPT_TIMEOUT`、`OPERATION_HUNG` 只表示停止等待，不保证页面里的异步工作也停了。浏览器和服务同机、这段时间 CPU 又占满时，超时类报错会写明占用：多半是后台标签页没轮到运行，等负载下来再试，做法见[电脑很忙时](npm.md#电脑很忙时agent-的标签页卡住)。不得自动重放提交、付款、上传或其他业务动作。
 
 错误消息最多 8000 字，超出会标记截断。扩展回传结果帧不合格时，只让对应命令以 `INVALID_RESULT_FRAME`、结果未知失败，不关闭整条已鉴权连接。
 
@@ -555,7 +555,7 @@ Chrome 的试跑中止不会进入页面 `catch/finally`。`Promise`、async 函
 
 目标尚未出现时等待，预留约 2 秒设置文件和回读。禁用文件框或不支持多文件的目标明确拒绝，不任意选择别处的文件框。这种区域定位需要扩展 0.3.26；更早扩展只认文件框本身，失败会提示更新。点击确定文件框需要扩展 0.3.29，更早的扩展在这种情况下照旧返回 `AMBIGUOUS_FILE_INPUT`。
 
-`chrome_profiles` 中的 `sameMachine:true` 表示服务按连接地址和用户代理判断浏览器与自己同机：连接来自本机地址，且浏览器操作系统与服务一致。此时检查路径后把真实路径交给 Chrome 的 `DOM.setFileInputFiles`，由 Chrome 读取，不经服务传内容，没有内容传输的大小上限，结果带 `transport:"path"`。回读文件名、大小不符返回 `UPLOAD_FILE_MISMATCH`、结果未知，页面可能已开始处理。管理员可配置 `uploadByPath:"never"` 不走同机路径，按下面异机的办法传。
+`chrome_profiles` 中的 `sameMachine:true` 表示服务按连接地址和用户代理判断浏览器与自己同机：连接来自本机地址，且浏览器操作系统与服务一致。此时检查路径后把真实路径交给 Chrome 的 `DOM.setFileInputFiles`，由 Chrome 读取，不经服务传内容，没有内容传输的大小上限，结果带 `transport:"path"`。回读文件名、大小不符返回 `UPLOAD_FILE_MISMATCH`、结果未知，页面可能已开始处理。页面收下文件后当场清空文件框的，按清空前的内容核对，结果带 `cleared:true`（扩展 0.3.37 起，更早的会误报对不上）；这时文件框是空的，不代表没传上。管理员可配置 `uploadByPath:"never"` 不走同机路径，按下面异机的办法传。
 
 浏览器在别的电脑上时（扩展 0.3.34 起），服务给每个文件发一个一次性下载地址，扩展用 `chrome.downloads` 把文件下到那台电脑“下载”文件夹里的 `SaltedFish 上传暂存`，再像同机一样把路径交给 `DOM.setFileInputFiles`，不限大小，结果带 `transport:"download"`。用到它的标签页关掉后删文件和下载记录，没用上的 1 小时、用上的最多 12 小时后删；`chrome_downloads`、`chrome_wait_download` 不报这些下载。以下失败都是未派发：
 
@@ -611,13 +611,13 @@ Chrome 的试跑中止不会进入页面 `catch/finally`。`Promise`、async 函
 
 批次或任务紧跟动作、脚本的 `page.dialog` 可作一次性预声明。`accept:true` 必须同时指定 `expectedType`、`expectedMessage`，不默认接受任意弹窗。
 
-`chrome_navigate.action` 为 `goto`（默认）、`back`、`forward`、`reload`。仅 goto 接受且必须提供 `url`。没有对应历史记录时未派发；导航途中超时仍须检查实际页面。`chrome_close_tab` 关闭已不存在的标签页返回 `closed:true, alreadyClosed:true`。
+`chrome_navigate.action` 为 `goto`（默认）、`back`、`forward`、`reload`。仅 goto 接受且必须提供 `url`。没有对应历史记录时未派发；导航途中超时仍须检查实际页面。新页面自己接着跳（脚本改地址或重载、meta refresh、Refresh 头）时和服务器重定向一样，等到最后的页面再返回，结果带 `redirectedByPage:true`，`initScript` 对中间和最后的文档都生效（扩展 0.3.37 起，更早的报 `NAVIGATION_CHANGED`）；连跳超过 10 次，或者有人点了链接、提交了表单，仍报 `NAVIGATION_CHANGED`、结果未知。`chrome_close_tab` 关闭已不存在的标签页返回 `closed:true, alreadyClosed:true`。
 
 `chrome_navigate`、`chrome_close_tab`、`chrome_action` 可带 `beforeUnload:"accept"` 自动接受离开页面提示，实际接受时结果带 `beforeUnload:"accepted"`。省略则报 `DIALOG_OPEN`，由 `chrome_dialog` 回答：离开使原操作成功，留下使原操作失败，答完等待原命令收尾后返回，不要求额外恢复。`chrome_action` 的授权只认 `beforeunload`、用一次就作废，动作期间和结束后约 5 秒内有效：页面常在点击返回后才问（先发请求，回来再跳转或关窗口）。动作的这项需要 `interaction-v11`（0.3.32 起）。
 
 答完“离开”后标签页随之关掉时，`chrome_dialog` 和带 `beforeUnload` 的动作结果带 `tabClosed:true`，别再用这个 `tabId`。
 
-`chrome_close_tab` 先连上标签页再关，才看得到“确定离开吗”。关之前页面已经开着弹窗（点了“退出”、框在动作返回后才弹）：带 `beforeUnload:"accept"` 且是 `beforeunload` 就先答离开再关；不带或是别的弹窗，立刻返回 `DIALOG_OPEN`、未派发，不再一直等那个没人答的框。Chrome 的 `tabs.remove` 赶上页面正在跳转（答完离开、新文档还没提交）时会一直不返回，扩展约 0.6 秒没回音又看标签页还在就再关一次；开着弹窗时不重关。
+`chrome_close_tab` 先连上标签页再关，才看得到“确定离开吗”。关之前页面已经开着弹窗（点了“退出”、框在动作返回后才弹）：带 `beforeUnload:"accept"` 且是 `beforeunload` 就先答离开再关；不带或是别的弹窗，立刻返回 `DIALOG_OPEN`、未派发，不再一直等那个没人答的框。Chrome 的 `tabs.remove` 赶上页面正在跳转（答完离开、新文档还没提交）时会一直不返回，扩展约 0.6 秒没回音又看标签页还在就再关一次；开着弹窗时不重关。页面没反应、5 秒连不上时，断开调试让 Chrome 按“页面无响应”关掉，结果带 `unresponsive:true`（扩展 0.3.37 起，更早的卡到期限报 `OPERATION_HUNG`）；这时看不到、也不会再问“确定离开吗”。
 
 命令被弹窗打断、调用方已经拿到 `DIALOG_OPEN` 后，被挡住的那次调用还挂着；到期时看门狗不再拆掉这个标签页的调试连接，过了期限再用 `chrome_dialog` 答也答得上。
 
