@@ -34,7 +34,8 @@ export async function launchTestChrome(options: LaunchOptions = {}): Promise<Bro
   let browser: Browser;
   try {
     await seedChromeUserData(userDataDir);
-    browser = await puppeteer.launch({ executablePath: testChromePath, ...options, userDataDir });
+    // puppeteer 自带的 --disable-renderer-backgrounding 在测试用的 Chrome 154 上已经不管用：后台标签页照样降到最低优先级，电脑忙时几秒轮不到一次，用例偶发超时。
+    browser = await puppeteer.launch({ executablePath: testChromePath, ...options, args: [...options.args ?? [], '--disable-features=PMProcessPriorityPolicy'], userDataDir });
   } catch (error) { await removeTemporary(); throw error; }
   if (temporary) {
     const close = browser.close.bind(browser);

@@ -31,7 +31,9 @@ export async function interactionHarness(t:any,html:string,options:{chromeArgs?:
   const found=(tabs.data as any).items.filter((x:any)=>x.url===page.url()).at(-1);assert.ok(found);
   const target={profileId,tabId:found.tabId};
   const raw=(name:string,args:any={})=>f.service.invoke(name,{...target,...args},'interaction-test');
-  const call=async(name:string,args:any={})=>{const result=await raw(name,args);assert.ok(result.ok,`${name}: ${JSON.stringify(result.error||result.data)}`);return result.data as any;};
+  // 产品的调试连接先看到新文档，Puppeteer 那条可能还没处理完换文档的消息，紧接着读页面会落在已经销毁的旧文档上。等它跟上。
+  const caughtUp=async()=>{for(let i=0;i<20;i++)if(await Promise.race([page.evaluate(()=>true).catch(()=>false),new Promise<boolean>(r=>setTimeout(()=>r(true),1000))]))return;else await new Promise(r=>setTimeout(r,50));};
+  const call=async(name:string,args:any={})=>{const result=await raw(name,args);assert.ok(result.ok,`${name}: ${JSON.stringify(result.error||result.data)}`);if(name==='chrome_navigate'&&args.wait!==false)await caughtUp();return result.data as any;};
   return {page,target,raw,call};
  }
  const metrics=()=>worker.evaluate(()=>structuredClone((globalThis as any).__sfTestMetrics));
