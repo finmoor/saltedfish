@@ -5,7 +5,7 @@
 | 组件 | 版本 | 许可 | 用途 |
 | --- | --- | --- | --- |
 | @modelcontextprotocol/sdk | 1.32.1 | MIT | MCP 协议与工具注册 |
-| ws | 8.22.0 | MIT | 浏览器 WebSocket 桥 |
+| ws | 8.23.4 | MIT | 浏览器 WebSocket 桥 |
 | zod | 4.6.7 | MIT | 输入验证 |
 | jsonc-parser | 3.3.1 | MIT | 保留注释的客户端配置解析与局部编辑 |
 | toml-eslint-parser | 1.0.3 | MIT | Codex TOML 语法树解析，按范围编辑服务条目 |
