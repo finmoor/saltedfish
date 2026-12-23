@@ -32,7 +32,7 @@
     "node": ">=24"
   },
   "scripts": {
-    "build": "tsc -p tsconfig.json && tsc -p tsconfig.extension.json --noEmit && node scripts/build-extension.mjs && node scripts/build-desktop.mjs && node scripts/build-native-settings.mjs",
+    "build": "tsc -p tsconfig.json && node scripts/prune-dist.mjs && tsc -p tsconfig.extension.json --noEmit && node scripts/build-extension.mjs && node scripts/build-desktop.mjs && node scripts/build-native-settings.mjs",
     "typecheck": "tsc --noEmit && tsc -p tsconfig.extension.json --noEmit && tsc -p tsconfig.tests.json --noEmit && tsc -p tsconfig.ui.json --noEmit",
     "test": "node --import tsx --test tests/*.test.ts",
     "test:browser": "node --import tsx tests/browser.integration.ts",
