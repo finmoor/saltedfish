@@ -1,5 +1,4 @@
-import { spawn } from 'node:child_process';
-import { open, mkdir, writeFile, access } from 'node:fs/promises';
+import { mkdir, writeFile, access } from 'node:fs/promises';
 import path from 'node:path';
 import os from 'node:os';
 import { loadConfig, projectDir, type Config } from './config.js';
@@ -18,6 +17,7 @@ import {servicePublicUrl,serviceInternalUrl} from './service-network.js';
 import {configureServer} from './service-config.js';
 import { registerDesktopLaunch, unregisterDesktopLaunch } from './desktop-registration.js';
 import { openDashboard } from './open-dashboard.js';
+import { launchBackground } from './background-launch.js';
 import { runNativeSettings } from './native-settings.js';
 import { registerNativeSettings, unregisterNativeSettings,nativeSettingsReady } from './native-settings-registration.js';
 import { desktopText } from './status-text.js';
@@ -50,20 +50,16 @@ export async function ensureServer(config: Config) {
   }
   if (process.env.SALTEDFISH_MANAGED === '1') throw new Error('SaltedFish 托管服务离线，请先运行 saltedfish start；此次不会启动另一套服务。');
   await mkdir(config.dataDir, { recursive: true });
-  const output = await open(path.join(config.dataDir, 'service.log'), 'a');
-  try {
-    const child = spawn(process.execPath, [path.join(projectDir, 'dist', 'cli.js'), 'serve'], {
-      cwd: projectDir, env: { ...process.env, CHROME_MCP_DATA_DIR: config.dataDir },
-      detached: true, windowsHide: true, stdio: ['ignore', output.fd, output.fd],
-    });
-    child.on('error', error => console.error(`无法启动后台服务：${error.message}`)); child.unref();
-  } finally { await output.close(); }
+  const log = path.join(config.dataDir, 'service.log');
+  // 没起来也接着等：几个客户端同时启动时，可能是另一个已经起好了。
+  await launchBackground([path.join(projectDir, 'dist', 'cli.js'), 'serve'], { cwd: projectDir, env: { ...process.env, CHROME_MCP_DATA_DIR: config.dataDir }, log })
+    .catch((error: Error) => console.error(`无法启动后台服务：${error.message}`));
   for (let i = 0; i < 40; i++) {
     await new Promise(resolve => setTimeout(resolve, 250));
     const current = await health(config);
     if (current?.version === VERSION) { await adminRequest(config, '/clients'); return; }
   }
-  throw new Error(`本地服务未启动；查看 ${path.join(config.dataDir, 'service.log')}。可能端口被其他程序占用。`);
+  throw new Error(`本地服务未启动；查看 ${log}。可能端口被其他程序占用。`);
 }
 const adminStore = (config: Config): CredentialStore => ({
   list: async () => (await adminRequest(config, '/clients')).clients as { id: string; revoked: boolean }[],

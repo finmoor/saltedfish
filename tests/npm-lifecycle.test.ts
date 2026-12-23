@@ -413,12 +413,12 @@ public static class Job {
 }
 '@
 [Job]::Enter(); & $env:SALTEDFISH_TEST_NODE --import tsx $env:SALTEDFISH_TEST_CALLER`;
-async function startThenEndSession(home: string, options: { job: boolean; before?: string }) {
+async function startThenEndSession(home: string, options: { job: boolean; before?: string; start?: string }) {
   const caller = path.join(home, 'caller.mts'), url = (file: string) => JSON.stringify(pathToFileURL(path.join(projectDir, 'src', file)).href);
   // plain 是对照：只靠 detached 的进程必须被带走，否则这个场景什么也没证明。
   await writeFile(caller, `import { spawn } from 'node:child_process'; import { startService } from ${url('npm-runtime.ts')}; ${options.before?.replace('BACKGROUND', url('background-launch.ts')) ?? ''}
     const plain = spawn(process.execPath, ['-e', 'setInterval(()=>{},1000)'], { detached: true, windowsHide: true, stdio: 'ignore' });
-    const service = await startService(${JSON.stringify(home)}, 'gateway');
+    const service = ${options.start ?? `await startService(${JSON.stringify(home)}, 'gateway')`};
     console.log(JSON.stringify({ plain: plain.pid, service: service.pid })); setInterval(() => {}, 1000);`);
   const system = (...parts: string[]) => path.join(process.env.SystemRoot || 'C:/Windows', 'System32', ...parts), env = { ...process.env, SALTEDFISH_TEST_NODE: process.execPath, SALTEDFISH_TEST_CALLER: caller };
   const session = options.job ? spawn(system('WindowsPowerShell/v1.0/powershell.exe'), ['-NoProfile', '-NonInteractive', '-Command', ENTER_JOB], { cwd: projectDir, env, windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] })
@@ -444,6 +444,33 @@ test('Windows：启动服务的会话被按进程树和 Job 结束后，服务�
     const status = await runtime.serviceStatus(home, 'gateway');
     assert.equal(status.state, 'running'); assert.equal(status.pid, service);
   } finally { await reapWorkers(home); await temp.cleanup(); }
+});
+
+test('Windows：原生包和开发版的 mcp 拉起的服务，同样不随会话结束', { skip: process.platform !== 'win32' }, async () => {
+  const temp = await testDirectory(), port = await freePort(), entry = path.join(projectDir, 'dist/cli.js');
+  const env = { CHROME_MCP_DATA_DIR: temp.directory, CHROME_MCP_PORT: String(port) }, health = `http://127.0.0.1:${port}/health`;
+  let service = 0;
+  try {
+    // 和客户端一样把 mcp 当子进程起；服务是它再拉起来的。
+    service = await startThenEndSession(temp.directory, { job: true, start: `await (async () => {
+      const { readFile } = await import('node:fs/promises');
+      spawn(process.execPath, [${JSON.stringify(entry)}, 'mcp'], { env: { ...process.env, ...${JSON.stringify(env)} }, windowsHide: true, stdio: ['pipe', 'ignore', 'inherit'] });
+      for (let i = 0; i < 300; i++) {
+        const pid = await fetch(${JSON.stringify(health)}).then(() => readFile(${JSON.stringify(path.join(temp.directory, 'service.pid'))}, 'utf8')).then(Number, () => 0);
+        if (pid) return { pid };
+        await new Promise(resolve => setTimeout(resolve, 100));
+      }
+      throw new Error('服务没有起来');
+    })()` });
+    await pause(500);
+    assert.equal(alive(service), true); assert.equal((await fetch(health)).status, 200);
+    assert.doesNotMatch(await readFile(path.join(temp.directory, 'service.log'), 'utf8'), /改为直接启动/);
+  } finally {
+    const stop = spawn(process.execPath, [entry, 'stop'], { env: { ...process.env, ...env }, windowsHide: true, stdio: 'ignore' });
+    await new Promise(resolve => stop.once('close', resolve));
+    for (let i = 0; i < 100 && service && alive(service); i++) await pause(100);
+    await temp.cleanup();
+  }
 });
 
 test('Windows：WMI 用不了时服务照样启动，会话按进程树结束带不走它', { skip: process.platform !== 'win32' }, async () => {
