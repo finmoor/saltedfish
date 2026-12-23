@@ -8,6 +8,8 @@ interface Access {
  evaluate:(expression:string,args:JsonObject)=>Promise<unknown>;
  send:(method:string,params:JsonObject)=>Promise<unknown>;
  assertActive:()=>void;mark:()=>void;
+ // 马上要用脚本聚焦字段：页面收得到焦点事件，算动过页面。
+ focusing:()=>void;
  // 像真人一样输入：键盘全选或把光标移到末尾，短的 US 键盘文本逐键打，键之间停几十毫秒；deadline 用来判断逐键打不打得完。
  // clicked：执行器刚用鼠标点过这个字段。焦点要来自那次点击，页面把焦点挪到别处就按焦点变化处理，不再用脚本抢回来。
  human?:{wait:(ms:number)=>Promise<void>;deadline:number;clicked?:boolean};
@@ -16,7 +18,7 @@ const FILL_FOCUS_LEFT='输入值已核验通过，但页面随后把焦点移走
 const TYPE_FOCUS_LEFT='输入已派发，但派发后目标不再持有焦点或已不可编辑（页面可能自行跳到下一格、禁用字段或重绘）；type 不核验页面值，先读取页面确认是否符合预期，不要重复输入。';
 // 返回 undefined 只表示 auto 模式的特殊字段需要 setValue；此时尚未聚焦或编辑。
 export async function textInput(args:JsonObject,access:Access):Promise<unknown>{
- const {evaluate,send,assertActive,mark,human}=access,fill=args.action==='fill',mode=String(args.inputMode||'insertText');let text=String(args.text??'');
+ const {evaluate,send,assertActive,focusing,mark,human}=access,fill=args.action==='fill',mode=String(args.inputMode||'insertText');let text=String(args.text??'');
  const body=`
   if(!state.visible||state.disabled||state.readOnly)FengPage.fail('NOT_EDITABLE');
   if(!FengPage.browserEditable(element)){${fill&&args.fillMode!=='input'?'return {native:false};':"FengPage.fail('EDIT_MODE_UNSUPPORTED','此字段不支持浏览器文本编辑；特殊字段可明确使用 fillMode=setValue。');"}}
@@ -27,7 +29,7 @@ export async function textInput(args:JsonObject,access:Access):Promise<unknown>{
   ${human?'if(selection||element.isContentEditable)':''}FengPage.selectText(element,selection,${fill});
   return {native:true,ref:FengPage.elementRef(element),documentId:FengPage.documentId(),multiline:element instanceof HTMLTextAreaElement||element.isContentEditable,richText:!!element.isContentEditable${human?",length:FengPage.textOffsetLength(element),atEnd:element.isContentEditable||element.selectionStart===element.value.length&&element.selectionEnd===element.value.length":''}};`;
  const expression=args.ref||args.selector||args.locator?elementExpression(args,body):`(()=>{let element=document.activeElement;while(element?.shadowRoot?.activeElement)element=element.shadowRoot.activeElement;if(!element)FengPage.fail('NOT_EDITABLE');const state=FengPage.elementState(element);${body}})()`;
- assertActive();const prepared=await evaluate(expression,args) as any;
+ assertActive();focusing();const prepared=await evaluate(expression,args) as any;
  if(!prepared.native)return undefined;
  if(prepared.multiline)text=text.replace(/\r\n?/g,'\n');
  mark();args={...args,selector:undefined,locator:undefined,ref:prepared.ref};

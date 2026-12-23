@@ -41,7 +41,21 @@ const contexts = new Map<number, Map<string, JsonObject>>();
 const childSessions = new Map<number, Set<string>>();
 const isolated = new IsolatedRuntime(send,tabId=>[...(contexts.get(tabId)?.values()||[])]);
 // 每个标签页正在执行的命令：在跑什么、期限到哪，TAB_BUSY 里写出来。
-const active = new Map<number, { operation: string; deadline: number }>();
+// touched：已经发出过可能改动页面的东西（输入、调用方的脚本、导航）。到期时还没有，就能确定页面没变。progress、step 只给批次用。
+interface Running { operation: string; deadline: number; touched: boolean; step?: string; progress?: { index: number; results: unknown[] } }
+const active = new Map<number, Running>();
+// 这些操作先做准备（连上调试、取位置、移动鼠标），真要动页面时自己调 touched；其余的一开始就算动过。
+const MARKS_TOUCH = new Set(['page.action', 'page.evaluate', 'page.wait', 'page.navigate', 'page.screenshot', 'page.batch']);
+// 必须在发送之前调：发出去没等到回应的命令，页面醒过来以后仍可能执行。
+const touched = (tabId: number) => { const running = active.get(tabId); if (running) running.touched = true; };
+const UNTOUCHED = '页面一直没有反应，已停止等待。到期时还没有发出输入、脚本或导航，可以直接再试。';
+// 动作还没发出输入，卡在准备阶段的读取上。
+const untouched = (running: Running | undefined, error: unknown) => running && !running.touched && (running.step ?? running.operation) === 'page.action' && error instanceof BrowserError && error.code === 'SCRIPT_TIMEOUT' ? new BrowserError(error.code, UNTOUCHED, NOT_DISPATCHED) : error;
+// 批次卡住：交回已经做完的步骤和卡在哪一步。
+function hungBatch(running: Running, error: BrowserError) {
+  const index = running.progress?.index ?? 0;
+  return { completed: false, failedIndex: index, results: running.progress?.results.slice() ?? [], error: errorInfo(error), note: running.touched ? `第 ${index + 1} 步卡住了，可能已经部分生效，先检查页面；已完成的步骤不要重复，剩余步骤未执行。` : `第 ${index + 1} 步还没有发出；已完成的步骤不要重复，可以从这一步接着做。` };
+}
 // 开着焦点模拟的标签页（服务经 page.cdp 开的，或 useViewport 自己补开的），调试会话断开时 Chrome 自己就关了。
 // 后台标签页靠它出帧、收输入，视觉动作因此不用切到前台。
 const focusEmulated = new Set<number>();
@@ -438,10 +452,11 @@ export async function execute(operation: string, args: JsonObject, deadline: num
   // 而在命令运行期间由其输入触发的 DIALOG_OPEN（dialogs.opening/assert）仍不带 not_dispatched，保持未知。
   if (tabId !== undefined && dialogs.has(tabId) && !['tabs.list','tabs.close','tabs.detach'].includes(operation)) throw new BrowserError('DIALOG_OPEN','标签页有弹窗，先用 chrome_events 核对并调用 chrome_dialog；不要重放触发动作。', NOT_DISPATCHED);
   const read = ['tabs.list', 'tabs.wait', 'windows.list', 'page.inspect', 'page.find', 'page.snapshot', 'network.body', 'contexts.list', 'downloads.list'].includes(operation);
+  const running: Running = { operation, deadline, touched: !read && !MARKS_TOUCH.has(operation) };
   if (tabId !== undefined && !read) {
-    const running = active.get(tabId);
-    if (running) throw new BrowserError('TAB_BUSY', `此标签页上的 ${running.operation} 还在执行，最多再要约 ${Math.max(1, Math.ceil((running.deadline - Date.now()) / 1000))} 秒；等它结束再试。`, NOT_DISPATCHED);
-    active.set(tabId, { operation, deadline });
+    const other = active.get(tabId);
+    if (other) throw new BrowserError('TAB_BUSY', `此标签页上的 ${other.operation} 还在执行，最多再要约 ${Math.max(1, Math.ceil((other.deadline - Date.now()) / 1000))} 秒；等它结束再试。`, NOT_DISPATCHED);
+    active.set(tabId, running);
   }
   const needsViewport = needsViewportOperation(operation, args);
   const run = () => dispatch(operation, args, deadline, epoch);
@@ -449,7 +464,8 @@ export async function execute(operation: string, args: JsonObject, deadline: num
   // 页面变化在窗口队列之外读：等待期间不占着同窗口的其他标签页，也不让后台标签页多停留在前台。
   const physical = () => tabId !== undefined && observes(operation, args) ? observed(tabId, operation, args, deadline, input) : input();
   // 兜底：任何调用挂住都不能占着标签页。断开调试器让还挂着的 CDP 调用收尾，这个标签页下次使用时会重新连接。
-  const hung = () => new BrowserError('OPERATION_HUNG', '操作到期仍未结束，已停止等待。页面可能已经部分生效；先检查页面，不要重放。', { phase: 'execution', outcome: 'unknown' });
+  // 到期以后不会再有新的派发（每个派发点前都查期限），所以这时 touched 还是 false 就能断定没有动过页面。
+  const hung = () => running.touched ? new BrowserError('OPERATION_HUNG', '操作到期仍未结束，已停止等待。页面可能已经部分生效；先检查页面，不要重放。', { phase: 'execution', outcome: 'unknown' }) : new BrowserError('OPERATION_HUNG', UNTOUCHED, NOT_DISPATCHED);
   let expired = false;
   const bounded = () => settleBy(physical().catch(error => { throw expired ? hung() : error; }), deadline + WATCHDOG_GRACE_MS, async () => {
     expired = true;
@@ -474,7 +490,9 @@ export async function execute(operation: string, args: JsonObject, deadline: num
     async error => {
       // 答了“离开”以后标签页关了，动作收尾时的调用碰不到它：输入已经发完，离开就是这个动作要的结果。
       if (leave && dialogs.leftSince(tabId, started) && await closedWithin(tabId, Math.min(deadline, Date.now() + TAB_GONE_MS))) return { beforeUnload: 'accepted', tabClosed: true };
-      if(operation==='page.batch'&&error instanceof BrowserError&&['DIALOG_OPEN','DIALOG_MISMATCH'].includes(error.code))return dialogs.interruptedBatch(tabId,error);throw error;
+      if(operation==='page.batch'&&error instanceof BrowserError&&['DIALOG_OPEN','DIALOG_MISMATCH'].includes(error.code))return dialogs.interruptedBatch(tabId,error);
+      if(operation==='page.batch'&&error instanceof BrowserError&&error.code==='OPERATION_HUNG')return hungBatch(running,error);
+      throw untouched(running,error);
     });
 }
 
@@ -657,7 +675,9 @@ async function dispatchOperation(operation: string, args: JsonObject, deadline: 
     }
   }
   if (operation === 'page.evaluate') {await assertCompiles(tabId, String(args.expression), args, deadline);if(args.readOnly===true)return evaluateReadOnly(tabId, String(args.expression), args, deadline);
-    const checked=await evaluateChecked(tabId, String(args.expression), args, deadline);if(checked)return checked.value;
+    const inTime=()=>{if(Date.now()>deadline)throw new BrowserError('DEADLINE_EXCEEDED','页面在期限内没有响应，脚本未执行。',NOT_DISPATCHED);};
+    inTime();touched(tabId);const checked=await evaluateChecked(tabId, String(args.expression), args, deadline);if(checked)return checked.value;
+    inTime();
     dialogs.arm(tabId);return evaluate(tabId, String(args.expression), args, deadline, {userGesture:true});}
   if (operation === 'page.navigate') {
     if (args.beforeUnload === 'accept') {
@@ -670,7 +690,7 @@ async function dispatchOperation(operation: string, args: JsonObject, deadline: 
     try {
       navigated = await navigatePage({url:args.url as string|undefined,action:args.action as 'goto'|'back'|'forward'|'reload'|undefined,wait:args.wait!==false,deadline,
       prepare: script ? () => script.add(initScriptSource(String(args.initScript), guardOrigins(args))) : undefined,
-      send:(method,params)=>send(tabId,method,params),tab:async()=>tabInfo(await chrome.tabs.get(tabId)),
+      send:(method,params)=>send(tabId,method,params),tab:async()=>tabInfo(await chrome.tabs.get(tabId)),mark:()=>touched(tabId),
       // 后退、前进、重新加载的目标来自历史记录，非管理员同样不能落到 file: 页面上。
       validateUrl:url=>{const origins=guardOrigins(args);if(origins&&isProtectedUrl(url,origins))throw protectedPage();if(origins&&isLocalFileUrl(url))throw new BrowserError('FILE_URL_NOT_ALLOWED',LOCAL_FILE_URL_MESSAGE,NOT_DISPATCHED);},
       assertActive:()=>{dialogs.assert(tabId);if(epoch!==controlEpoch)throw new BrowserError('CANCELLED','导航等待已取消；导航本身可能已生效。');},
@@ -722,7 +742,7 @@ async function dispatchOperation(operation: string, args: JsonObject, deadline: 
     if (args.expression) await assertCompiles(tabId, String(args.expression), args, deadline);
     // 不带 readOnly 的条件表达式也先试跑；一旦碰到可能的副作用，之后每轮直接正常执行，不再试跑。
     let matchedSince:number|undefined,sideEffects=false;const readOnlyMemo={};
-    const condition=async(expression:string)=>{if(args.readOnly===true)return evaluateReadOnly(tabId,expression,args,deadline,readOnlyMemo);if(!sideEffects){const checked=await evaluateChecked(tabId,expression,args,deadline);if(checked)return checked.value;sideEffects=true;}return evaluate(tabId,expression,args,deadline,{userGesture:true});};
+    const condition=async(expression:string)=>{if(args.readOnly===true)return evaluateReadOnly(tabId,expression,args,deadline,readOnlyMemo);touched(tabId);if(!sideEffects){const checked=await evaluateChecked(tabId,expression,args,deadline);if(checked)return checked.value;sideEffects=true;}return evaluate(tabId,expression,args,deadline,{userGesture:true});};
     while (Date.now() < deadline) {
       if (epoch !== controlEpoch) throw new BrowserError('CANCELLED', '等待已取消。');
       try {
@@ -773,7 +793,8 @@ async function dispatchOperation(operation: string, args: JsonObject, deadline: 
     const stepDeadline=(step:typeof steps[number])=>step.operation==='page.wait'&&step.args.timeoutMs!==undefined?Math.min(deadline,Date.now()+Number(step.args.timeoutMs)):deadline;
     for (let index = 0; index < steps.length; index++) {
       dialogs.progress(tabId,index,results);
-      const step = steps[index]!;
+      const step = steps[index]!, running = active.get(tabId);
+      if (running) Object.assign(running, { progress: { index, results }, step: step.operation, touched: !MARKS_TOUCH.has(step.operation) });
       try {
         const next = steps[index+1];
         if (next?.operation === 'page.dialog' && ['page.action','page.evaluate'].includes(step.operation)) {
@@ -786,7 +807,7 @@ async function dispatchOperation(operation: string, args: JsonObject, deadline: 
         } else {const {timeoutMs:_,...stepArgs}=step.args;const result=await dispatch(step.operation, { ...(step.operation==='page.wait'?stepArgs:step.args), tabId, ...carryGuard(args) }, stepDeadline(step), epoch);const checked=await verify(step,index,result);results.push({ index, operation: step.operation, result,...(checked?{postcondition:checked}:{}) });}
       }
       catch (error) {
-        const info=errorInfo(error);
+        const info=errorInfo(untouched(running,error));
         return { completed: false, failedIndex: index, results, ...(failedStep?{failedStep}:{}), error: info, note: info.outcome==='dispatched'?'已完成步骤保留；失败的那一步动作已做完，不要重复它；剩余步骤未执行。':'已完成步骤保留；失败步骤不重试，剩余步骤未执行。' };
       }
     }
@@ -1059,7 +1080,7 @@ async function useViewport<T>(tabId: number, windowId: number, deadline: number,
 const HOVER_FOLLOWS = 3, HOVER_SETTLE_MS = 1500;
 async function action(tabId: number, args: JsonObject, deadline: number, epoch: number): Promise<unknown> {
   let dispatched=false;
-  try{return await actionInput(tabId,args,deadline,epoch,()=>{dialogs.arm(tabId);dispatched=true;});}
+  try{return await actionInput(tabId,args,deadline,epoch,()=>{touched(tabId);dialogs.arm(tabId);dispatched=true;});}
   // 派发之后的失败一律按结果不明；choose 自己标了 dispatched 的（只点开了下拉，或点完选项核对没通过）保留。
   catch(error){if(dispatched){const info=errorInfo(error);if(info.outcome==='dispatched')throw error;throw new BrowserError(info.code,info.message,{phase:'execution',outcome:'unknown',...(info.detail?{detail:info.detail}:{})});}throw error;}
 }
@@ -1203,7 +1224,7 @@ async function actionInput(tabId: number, args: JsonObject, deadline: number, ep
         }
       }
     }
-    const result=await textInput(args,{evaluate:(expression,frame)=>evaluateInternal(tabId,expression,frame,deadline),send:(method,params)=>send(tabId,method,params,sessionId),assertActive,mark:markDispatched,...(human?{human:{wait,deadline,clicked}}:{})});
+    const result=await textInput(args,{evaluate:(expression,frame)=>evaluateInternal(tabId,expression,frame,deadline),send:(method,params)=>send(tabId,method,params,sessionId),assertActive,focusing:()=>touched(tabId),mark:markDispatched,...(human?{human:{wait,deadline,clicked}}:{})});
     if(result!==undefined)return result;
   }
   if (args.action === 'scroll') {
@@ -1227,7 +1248,7 @@ async function actionInput(tabId: number, args: JsonObject, deadline: number, ep
   if (args.action === 'press') {
     let target:InputTarget|undefined;
     if (located) {
-      dialogs.arm(tabId);
+      assertActive();touched(tabId);dialogs.arm(tabId);
       target=await evaluateInternal(tabId,elementExpression(args,"if (!state.visible || state.disabled || state.readOnly) FengPage.fail('NOT_EDITABLE'); __fengInputStarted=true; element.focus(); FengPage.assertFocused(element); return {ref:FengPage.elementRef(element),documentId:FengPage.documentId()};"),args,deadline) as InputTarget;
       markDispatched();
     }
@@ -1250,7 +1271,7 @@ async function actionInput(tabId: number, args: JsonObject, deadline: number, ep
     }
     return {pressed:true};
   }
-  if (args.action === 'fill') {assertActive();dialogs.arm(tabId);return evaluateInternal(tabId, elementExpression(args, `
+  if (args.action === 'fill') {assertActive();touched(tabId);dialogs.arm(tabId);return evaluateInternal(tabId, elementExpression(args, `
     if (state.disabled || state.readOnly || !state.visible) FengPage.fail('NOT_EDITABLE');
     if (element instanceof HTMLInputElement && ['file','checkbox','radio','button','submit','reset','hidden'].includes(element.type)) FengPage.fail('NOT_TEXT_INPUT');
     __fengInputStarted=true; element.focus(); FengPage.assertFocused(element);
@@ -1269,7 +1290,7 @@ async function actionInput(tabId: number, args: JsonObject, deadline: number, ep
     // 页面的 input/change 处理器可能截断、重排或掩码化；派发后回读最终值，对不上不报成功，也不重试。
     if(element.isContentEditable?FengPage.editorPlain(element.textContent)!==FengPage.editorPlain(value):element.value!==value)FengPage.fail('EDIT_NOT_APPLIED','页面在 input/change 处理后改写了值，与请求不同；可能被页面截断或转换。先检查，不重试。');
     return { filled: true, mode:'setValue',verified:true,inputEventTrusted:false };`), args, deadline);}
-  if (args.action === 'select') {assertActive();dialogs.arm(tabId);return evaluateInternal(tabId, elementExpression(args, `
+  if (args.action === 'select') {assertActive();touched(tabId);dialogs.arm(tabId);return evaluateInternal(tabId, elementExpression(args, `
     if (!(element instanceof HTMLSelectElement)) FengPage.fail('NOT_SELECT');
     if (state.disabled || state.readOnly || !state.visible) FengPage.fail('NOT_EDITABLE');
     const values = ${JSON.stringify(args.values || [])};

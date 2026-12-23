@@ -5,6 +5,7 @@ import { StateStore } from '../src/state-store.js';
 import { WindowLocks } from '../extension/window-lock.js';
 import { startServer } from '../src/http-server.js';
 import { fixture, fakeProfile, testDirectory } from './helpers.js';
+import { REPLY_GRACE_MS } from '../src/broker.js';
 
 test('业务返回 completed=false 是正常数据，不被误判为 MCP 批量失败', async t => {
   const f = await fixture(); t.after(() => f.cleanup());
@@ -31,7 +32,7 @@ test('传输超时保护跨服务重启保留，并允许截图检查结果', as
   const f = await fixture();
   let current = f;
   t.after(async () => { await current.close(); await f.cleanup().catch(() => {}); });
-  const browser = await fakeProfile(f.config, 'A', async () => { await new Promise(resolve => setTimeout(resolve, 1300)); return {}; });
+  const browser = await fakeProfile(f.config, 'A', async () => { await new Promise(resolve => setTimeout(resolve, REPLY_GRACE_MS + 500)); return {}; });
   const target = { profileId: browser.id, tabId: 7 };
   const result = await f.service.invoke('chrome_evaluate', { ...target, expression: 'submit()', timeoutMs: 100 }, 'one');
   assert.equal(result.error?.code, 'COMMAND_TIMEOUT');

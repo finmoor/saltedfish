@@ -5,6 +5,7 @@ import { WebSocket } from 'ws';
 import { request } from 'node:http';
 import { fixture, fakeProfile } from './helpers.js';
 import { callService } from '../src/mcp.js';
+import { REPLY_GRACE_MS } from '../src/broker.js';
 
 test('两个配置出现同一 tabId 时，操作仍严格路由到指定账号', async t => {
   const f = await fixture(); t.after(() => f.cleanup());
@@ -57,13 +58,13 @@ test('超时写入只执行一次，必须显式恢复', async t => {
   let count = 0;
   const profile = await fakeProfile(f.config, 'A', async command => {
     if (command.operation === 'tab.recover') return { idle: true };
-    count++; await new Promise(resolve => setTimeout(resolve, 1400)); return true;
+    count++; await new Promise(resolve => setTimeout(resolve, REPLY_GRACE_MS + 500)); return true;
   });
   const args = { profileId: profile.id, tabId: 7, expression: 'submit()', timeoutMs: 100 };
   assert.equal((await f.service.invoke('chrome_evaluate', args, 'one')).error?.code, 'COMMAND_TIMEOUT');
   assert.equal((await f.service.invoke('chrome_evaluate', args, 'one')).error?.code, 'RESULT_UNKNOWN');
   assert.equal(count, 1);
-  await new Promise(resolve => setTimeout(resolve, 400));
+  await new Promise(resolve => setTimeout(resolve, 700));
   assert.equal((await f.service.invoke('chrome_recover_tab', { profileId: profile.id, tabId: 7 }, 'one')).ok, true);
 });
 

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { loadMark, starvedHint } from '../src/host-load.js';
 import { fixture, fakeProfile } from './helpers.js';
 import type { WireCommand } from '../src/shared.js';
+import { REPLY_GRACE_MS } from '../src/broker.js';
 
 const mark = (at: number, busy: number, total: number) => ({ at, busy, total });
 
@@ -25,7 +26,7 @@ test('真实采样：忙的部分不超过总量，随时间增长', async () =>
 
 test('只有和服务同一台电脑的浏览器才带这句；成功的结果不受影响', async t => {
   const f = await fixture(); t.after(() => f.cleanup());
-  const answer = async (command: WireCommand) => { if (command.args.expression === 'hang()') await new Promise(resolve => setTimeout(resolve, 1500)); return 1; };
+  const answer = async (command: WireCommand) => { if (command.args.expression === 'hang()') await new Promise(resolve => setTimeout(resolve, REPLY_GRACE_MS + 500)); return 1; };
   const profile = await fakeProfile(f.config, 'A', answer), info = f.service.broker.profiles.get(profile.id)!.info;
   // 每次读数都多过 40 秒、CPU 全满。
   let reads = 0; (f.service as unknown as { loadMark: () => ReturnType<typeof loadMark> }).loadMark = () => { reads++; return mark(reads * 40000, reads * 1000, reads * 1000); };

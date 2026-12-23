@@ -30,6 +30,8 @@ import { loadMark, starvedHint } from './host-load.js';
 import { staleCodeHint } from '../ui/extension-version.js';
 
 const MAX_INLINE_IMAGE_BYTES = 10 * 1024 * 1024;
+// 页面卡住：扩展已经断开这个标签页的调试，焦点模拟随之没了，不用再去关（再发只会再等一遍）。
+const HUNG = new Set(['OPERATION_HUNG', 'COMMAND_TIMEOUT']);
 interface UploadRecord { step?: number; name: string; size: number; path: string }
 const sha256File = async (file: string) => { const hash = createHash('sha256'); for await (const chunk of createReadStream(file)) hash.update(chunk as Buffer); return hash.digest('hex'); };
 // 字符串结果写进 .txt/.csv/.md/.html 时按原文写，其余写成缩进的 JSON。
@@ -647,9 +649,19 @@ export class BrowserService {
     if (name === 'chrome_batch' && (args.steps as any[]).some(step => step.operation === 'page.dialog')) requiredCapabilities.push(CAPABILITY.dialogControl);
     if (requiredCapabilities.some(capability => !connection.info.capabilities?.includes(capability))) throw new BrowserError('EXTENSION_UPDATE_REQUIRED', `${staleCodeHint(connection.info) || '此配置的扩展尚不支持该功能，请在 Chrome 扩展管理页刷新已更新的扩展。'}未执行页面动作。`);
     const needsFocus = needsViewportOperation(definition.operation, args);
-    const focus = (enabled: boolean) => broker.command(profileId, 'page.cdp', guarded({
+    const focus = (enabled: boolean, timeoutMs = 5000) => broker.command(profileId, 'page.cdp', guarded({
       tabId, method: 'Emulation.setFocusEmulationEnabled', params: { enabled },
-    }), 5000, connection);
+    }), timeoutMs, connection);
+    const budget = Number(args.timeoutMs || 30000);
+    // 开焦点模拟只是准备，动作还没发给扩展：失败（多半是页面忙着，一直没回应）一律是未派发，不能算成动作结果不明。
+    // 时限跟着动作的走；等了一阵才开成的，从动作的时限里扣，至少给动作留 5 秒。返回动作还能用多久。
+    const prepareFocus = async () => {
+      const started = Date.now();
+      try { await focus(true, budget); }
+      catch (error) { const info = errorInfo(error), hung = HUNG.has(info.code); throw new BrowserError(info.code, hung ? '页面一直没有反应，动作没有发出，可以直接再试。' : info.message, { ...NOT_DISPATCHED, ...(info.detail ? { detail: info.detail } : {}) }); }
+      const spent = Date.now() - started;
+      return spent < 1000 ? budget : Math.max(Math.min(budget, 5000), budget - spent);
+    };
     const finish = (state: 'succeeded' | 'failed' | 'unknown', code?: string) => {
       if (!execution.operationId) return;
       try { this.state.finish(execution.operationId, state, code); }
@@ -662,7 +674,7 @@ export class BrowserService {
     // 这个拒绝不是“本次动作的结果”，如果抛在 run() 里，exclusive 会把它当成结果未知而隔离一个根本没碰过的标签页。与 begin() 在同一个同步段里，检查和登记之间不会插入别的操作。
     const admit = () => this.state.assertWritable(profileId, args.tabId as number | undefined);
     const run = async () => {
-      let dialogPending = false, refused = false;
+      let dialogPending = false, focused = false;
       const trigger: CommandController = { owner, principalId: caller };
       assertConnection();
       // 普通 Windows Chrome 的后台页面可能接收移动却丢弃按下/释放事件。
@@ -674,13 +686,15 @@ export class BrowserService {
         if (execution.uploads?.length) this.recordUploads(execution.operationId, execution.uploads);
       }
       try {
-        if (needsFocus) { try { await focus(true); } catch (error) { refused = errorInfo(error).code === 'ADMIN_PAGE_PROTECTED'; throw error; } }
+        const timeoutMs = needsFocus ? await prepareFocus() : budget;
+        focused = needsFocus;
         assertConnection();
-        const data = definition.operation === 'page.wait' ? await slicedWait(broker, profileId, guarded(args), connection, trigger, execution.signal) : await broker.command(profileId, definition.operation!, definition.operation === 'tabs.list' ? listed(args) : guarded(args), Number(args.timeoutMs || 30000), connection, trigger);
+        const data = definition.operation === 'page.wait' ? await slicedWait(broker, profileId, guarded(args), connection, trigger, execution.signal) : await broker.command(profileId, definition.operation!, definition.operation === 'tabs.list' ? listed(args) : guarded(args), timeoutMs, connection, trigger);
         if (execution.operationId) {
           const failed = name === 'chrome_batch' && !!data && typeof data === 'object' && (data as JsonObject).completed === false;
           const code = failed ? String(((data as JsonObject).error as JsonObject | undefined)?.code || 'BATCH_FAILED') : undefined;
           dialogPending = code === 'DIALOG_OPEN' || code === 'DIALOG_MISMATCH';
+          if (code && HUNG.has(code)) focused = false;
           // 批次没走完记 failed：中断的那一步发出了，后面的步骤没有运行。脚本弹出的框不算，答完脚本还在接着跑，结果仍然不明。
           if (dialogPending && unknownResult((data as any).error) && (args.steps as { operation: string }[])[Number((data as any).failedIndex)]?.operation === 'page.action') trigger.settle = 'failed';
           finish(failed ? (unknownResult((data as any).error) ? 'unknown' : 'failed') : 'succeeded', code);
@@ -688,6 +702,7 @@ export class BrowserService {
         return name === 'chrome_downloads' && Array.isArray(data) ? data.map(shortDownload) : data;
       } catch (error) {
         dialogPending = ['DIALOG_OPEN','DIALOG_MISMATCH'].includes(errorInfo(error).code);
+        if (HUNG.has(errorInfo(error).code)) focused = false;
         if (dialogPending && name === 'chrome_action' && unknownResult(errorInfo(error))) trigger.settle = 'succeeded';
         if (dialogPending && (name === 'chrome_navigate' || name === 'chrome_close_tab') && unknownResult(errorInfo(error))) trigger.settle = 'byAnswer';
         finish(unknownResult(errorInfo(error)) ? 'unknown' : 'failed', errorInfo(error).code);
@@ -695,7 +710,7 @@ export class BrowserService {
         if (errorInfo(error).code === 'NOT_FILE_INPUT' && !connection.info.capabilities?.includes(CAPABILITY.interactionV10)) throw new BrowserError('NOT_FILE_INPUT', `目标不是文件框。${staleCodeHint(connection.info) || '扩展更新到 0.3.26 以后，可以按看得见的上传按钮或区域定位，用它里面或最近的文件框；'}现在只能直接定位 input[type=file]。`, NOT_DISPATCHED);
         throw error;
       } finally {
-        if (needsFocus && !dialogPending && !refused) await focus(false).catch(error => execution.warnings.push({ code: 'FOCUS_CLEANUP_FAILED', message: `业务动作不会重试；页面焦点状态未能恢复：${errorInfo(error).message}` }));
+        if (focused && !dialogPending) await focus(false).catch(error => execution.warnings.push({ code: 'FOCUS_CLEANUP_FAILED', message: `业务动作不会重试；页面焦点状态未能恢复：${errorInfo(error).message}` }));
       }
     };
     const bound = (!definition.readOnly || needsFocus) && args.tabId !== undefined;

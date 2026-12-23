@@ -4,6 +4,7 @@ import { fixture, fakeProfile } from './helpers.js';
 import { adminPrincipal, type Principal } from '../src/auth.js';
 import { BrowserError } from '../src/shared.js';
 import type { Connection } from '../src/broker.js';
+import { REPLY_GRACE_MS } from '../src/broker.js';
 
 // 派发之前的拒绝不是“动作结果未知”：它们不能制造 unknown 记录，也不能隔离一个根本没碰过的标签页。
 // 真正派发后的未知结果（超时、断线）仍然隔离，由 service.test.ts 的“超时写入只执行一次，必须显式恢复”守护。
@@ -118,7 +119,7 @@ test('焦点模拟等待期间浏览器连接被替换（任务绑定的连接�
 
 test('对照：撤销发生在派发之后，才是真正的未知结果，仍然隔离（保护没有被放松）', async t => {
   const f = await fixture(); t.after(() => f.cleanup());
-  const profile = await fakeProfile(f.config, 'A', async command => { if (command.operation === 'page.evaluate') await new Promise(resolve => setTimeout(resolve, 1400)); return {}; });
+  const profile = await fakeProfile(f.config, 'A', async command => { if (command.operation === 'page.evaluate') await new Promise(resolve => setTimeout(resolve, REPLY_GRACE_MS + 500)); return {}; });
   const timed = await f.service.invoke('chrome_evaluate', { profileId: profile.id, tabId: 7, expression: 'submit()', timeoutMs: 100 }, 'agent-A');
   assert.equal(timed.error?.code, 'COMMAND_TIMEOUT'); assert.equal(timed.error?.outcome, 'unknown');
   assert.equal(f.service.state.get(timed.operationId!)!.state, 'unknown'); assert.equal(quarantined(f), 1);

@@ -3,13 +3,13 @@ import assert from 'node:assert/strict';
 import path from 'node:path';
 import { rm, writeFile } from 'node:fs/promises';
 import { interactionHarness } from './interaction-harness.js';
-import { errorInfo } from '../src/shared.js';
 
 // 日常操作记录里反复出现的几个问题，用真 Chrome 复现：
 // 上传组件收下文件当场清空文件框，读回是空的，被当成没设上；富文本编辑器每行末尾自己放一个零宽字符，填对了也报对不上；
-// 页面没反应时关标签页一直等调试连上，卡满 30 秒还关不掉。
+// 页面没反应时关标签页一直等调试连上，卡满 30 秒还关不掉；动作还没发出去就到期，也被当成结果不明、暂停写入。
 const html = `<!doctype html><meta charset="utf-8"><title>日常</title>
 <input type="file" id="kept"><input type="file" id="cleared"><div id="host"></div>
+<button id="stall-move">移上来就卡</button><button id="stall-press">按下就卡</button>
 <div id="editor" contenteditable style="width:300px;min-height:40px"><div class="line">\u200b</div></div><div id="strict" contenteditable style="width:300px;min-height:40px"></div>
 <script>
 window.log=[];
@@ -20,6 +20,11 @@ document.querySelector('#host').attachShadow({mode:'open'}).append(inner);
 document.querySelector('#editor').addEventListener('input',event=>{for(const line of event.currentTarget.childNodes){const text=line.textContent.replace(/\\u200b/g,'')+'\\u200b';if(line.textContent!==text)line.textContent=text;}});
 // 真会改写内容的编辑器：数字都丢掉。
 document.querySelector('#strict').addEventListener('input',event=>{const node=event.currentTarget;const text=node.textContent.replace(/\\d/g,'');if(node.textContent!==text)node.textContent=text;});
+// 主线程卡住几秒：鼠标移上去就卡的只卡一次，按下就卡的每次都卡。
+window.stall=ms=>{const end=performance.now()+ms;while(performance.now()<end);};window.hits={move:0,press:0};
+const [onMove,onPress]=['#stall-move','#stall-press'].map(selector=>document.querySelector(selector));
+window.armMove=()=>onMove.addEventListener('mousemove',()=>window.stall(3500),{once:true});
+onMove.addEventListener('mousedown',()=>window.hits.move++);onPress.addEventListener('mousedown',()=>{window.hits.press++;window.stall(3500);});
 watch(document.querySelector('#kept'),false);watch(document.querySelector('#cleared'),true);watch(inner,true);
 </script>`;
 
@@ -48,7 +53,7 @@ test('日常使用里的误报和卡死', async t => {
 
   await t.test('真对不上的照样报结果不明，清空过的也认得出', async () => {
     const { page, target } = await h.open();
-    for (const selector of ['#kept', '#cleared']) await assert.rejects(upload(target.tabId, { selector }, size + 1), error => { const info = errorInfo(error); return info.code === 'UPLOAD_FILE_MISMATCH' && info.outcome === 'unknown'; }, selector);
+    for (const selector of ['#kept', '#cleared']) await assert.rejects(upload(target.tabId, { selector }, size + 1), (error: any) => error.code === 'UPLOAD_FILE_MISMATCH' && error.details?.outcome === 'unknown', selector);
     await page.close();
   });
 
@@ -62,6 +67,33 @@ test('日常使用里的误报和卡死', async t => {
     const typed = await call('chrome_action', { action: 'type', selector: '#editor', text: '！' }); assert.match(typed.value, /！/); assert.doesNotMatch(typed.value, /\u200b/, '读回的内容里没有零宽字符');
     const changed = await raw('chrome_action', { action: 'fill', selector: '#strict', text: '一共12个苹果' });
     assert.equal(changed.error?.code, 'EDIT_NOT_APPLIED', JSON.stringify(changed)); assert.equal(await page.$eval('#strict', element => element.textContent), '一共个苹果');
+    await call('chrome_recover_tab'); await page.close();
+  });
+
+  await t.test('页面卡住到期：输入、脚本还没发出的算未派发，直接再试；已经按下的才算不明；批量交回做完的步骤', async () => {
+    const { page, call, raw } = await h.open(), sleep = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
+    const hits = () => page.evaluate(() => (window as any).hits as { move: number; press: number }), arm = () => page.evaluate(() => (window as any).armMove());
+    // 鼠标移上去页面就卡住，还没按下。
+    await arm(); const moved = await raw('chrome_action', { action: 'click', selector: '#stall-move', timeoutMs: 2500 });
+    assert.deepEqual([moved.error?.code, moved.error?.outcome], ['OPERATION_HUNG', 'not_dispatched'], JSON.stringify(moved)); assert.equal((await hits()).move, 0, '真的没按下');
+    await call('chrome_action', { action: 'click', selector: '#stall-move', timeoutMs: 15000 }); assert.equal((await hits()).move, 1, '不用恢复，直接再试');
+    // 动作还没到扩展：准备那一步就卡住。
+    await call('chrome_evaluate', { expression: 'setTimeout(()=>stall(4000),200);1' }); await sleep(400);
+    const early = await raw('chrome_action', { action: 'click', selector: '#stall-move', timeoutMs: 1500 });
+    assert.equal(early.error?.outcome, 'not_dispatched', JSON.stringify(early)); assert.equal((await hits()).move, 1);
+    // 调试没连上时卡住：脚本没跑。
+    await call('chrome_evaluate', { expression: 'setTimeout(()=>stall(4000),600);1' }); await call('chrome_detach_tab'); await sleep(900);
+    const never = await raw('chrome_evaluate', { expression: 'window.ran=(window.ran||0)+1', timeoutMs: 1500 });
+    assert.deepEqual([never.error?.code, never.error?.outcome], ['OPERATION_HUNG', 'not_dispatched'], JSON.stringify(never)); assert.equal(await page.evaluate(() => (window as any).ran), undefined);
+    // 批量第二步卡住：第一步的结果交回来，说清停在哪一步。
+    await arm(); const batch = await raw('chrome_batch', { timeoutMs: 3000, steps: [{ operation: 'page.evaluate', args: { expression: 'window.first=(window.first||0)+1' } }, { operation: 'page.action', args: { action: 'click', selector: '#stall-move' } }, { operation: 'page.evaluate', args: { expression: 'window.third=1' } }] });
+    const data = batch.data as { failedIndex: number; results: { result: unknown }[]; note: string };
+    assert.deepEqual([batch.error?.outcome, data.failedIndex, data.results.map(item => item.result)], ['not_dispatched', 1, [1]], JSON.stringify(batch)); assert.match(data.note, /第 2 步还没有发出/);
+    assert.deepEqual(await page.evaluate(() => [(window as any).first, typeof (window as any).third, (window as any).hits.move]), [1, 'undefined', 1]);
+    assert.equal(h.service.state.protection().unknown, 0, '到这里没有待核查记录');
+    // 按下去以后才卡住：可能已经生效，照旧算不明。
+    const pressed = await raw('chrome_action', { action: 'click', selector: '#stall-press', timeoutMs: 2500 });
+    assert.equal(pressed.error?.outcome, 'unknown', JSON.stringify(pressed)); assert.equal((await hits()).press, 1);
     await call('chrome_recover_tab'); await page.close();
   });
 

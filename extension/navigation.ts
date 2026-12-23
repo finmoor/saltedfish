@@ -9,6 +9,8 @@ interface NavigationOptions {
  validateUrl?:(url:string)=>void;
  // 派发前最后一步（登记 initScript）。抛错时导航还没发出。
  prepare?:()=>Promise<void>;
+ // 马上要发出导航。
+ mark?:()=>void;
 }
 
 // 这些错误发生在请求发出之前（解析、连接、证书、被拦截），目标服务器什么都没收到，是确定的失败。其他错误不能证明请求没有到达。
@@ -63,7 +65,7 @@ export async function navigatePage(options:NavigationOptions):Promise<JsonObject
    params={url};
   }
   options.validateUrl?.(String(url));check();
-  if(!options.wait){if(options.prepare){await guarded(options.prepare());check();}dispatched=true;const result=await guarded(send(method,params));if(result.errorText)throw await navigationFailed(result.errorText,action==='goto'?url:undefined,(m,p)=>guarded(send(m,p)));return action==='goto'?result:{action,dispatched:true,...result};}
+  if(!options.wait){if(options.prepare){await guarded(options.prepare());check();}dispatched=true;options.mark?.();const result=await guarded(send(method,params));if(result.errorText)throw await navigationFailed(result.errorText,action==='goto'?url:undefined,(m,p)=>guarded(send(m,p)));return action==='goto'?result:{action,dispatched:true,...result};}
   await guarded(send('Page.setLifecycleEventsEnabled',{enabled:true}));
   const initial=(await guarded(send('Page.getFrameTree'))).frameTree as {frame:JsonObject};
   const frameId=String(initial.frame.id),loaded=new Set<string>(),restored=new Set<string>();let committedLoader:string|undefined,sameDocument=false,selfRedirect=false,redirects=0;
@@ -81,7 +83,7 @@ export async function navigatePage(options:NavigationOptions):Promise<JsonObject
    if(['Page.lifecycleEvent','Page.frameNavigated','Page.navigatedWithinDocument','tabs.updated'].includes(method)){revision++;wake?.();}
   });
   if(options.prepare)await guarded(options.prepare());
-  check();dispatched=true;
+  check();dispatched=true;options.mark?.();
   const result=await guarded(send(method,params));
   if(result.errorText)throw await navigationFailed(result.errorText,action==='goto'?url:undefined,(m,p)=>guarded(send(m,p)));
   if(result.isDownload)throw new BrowserError('NAVIGATION_DOWNLOAD','本次导航转为下载；请检查下载记录，不重放导航。');

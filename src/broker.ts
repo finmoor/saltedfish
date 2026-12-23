@@ -2,6 +2,9 @@ import { randomUUID } from 'node:crypto';
 import type { WebSocket } from 'ws';
 import { BrowserError, unknownResult, errorInfo, CAPABILITY, NOT_DISPATCHED, type BrowserEvent, type JsonObject, type ProfileInfo, type WireReply } from './shared.js';
 
+// 扩展到期后还要收尾（再等半秒、断开调试最多半秒）才回话，而只有它知道输入发出去没有。等它说完，不抢先报成结果未知。
+export const REPLY_GRACE_MS = 3000;
+
 export interface Connection { info: ProfileInfo; socket: WebSocket }
 interface Pending {
   profileId: string; socket: WebSocket;
@@ -186,7 +189,7 @@ export class Broker {
         // 超时后扩展可能永远不回包；没观察到弹窗的协调条目没有后续完成事件，留着只会占满 4096 上限。观察到弹窗的保留给迟到的弹窗保护。
         if (!this.controllers.get(id)?.dialogObserved) this.controllers.delete(id);
         reject(new BrowserError('COMMAND_TIMEOUT', `${operation} 超时，结果未知。先读取页面确认，禁止自动重放写操作。`));
-      }, timeoutMs + 1000);
+      }, timeoutMs + REPLY_GRACE_MS);
       this.pending.set(id, { profileId, socket: connection.socket, resolve, reject, timer, tabId: args.tabId as number | undefined, controller });
       connection.socket.send(JSON.stringify({ type: 'command', id, operation, args, deadline: Date.now() + timeoutMs, timeoutMs }), error => {
         if (!error) return;
