@@ -4,7 +4,7 @@ import { readFile, writeFile, cp, mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { type Browser } from 'puppeteer-core';
 import { launchTestChrome } from './chrome-launch.js';
-import { fixture, freePort } from './helpers.js';
+import { fixture, freePort, pageAt } from './helpers.js';
 import { projectDir } from '../src/config.js';
 import type { JsonObject } from '../src/shared.js';
 import { bridgeToken } from '../src/auth.js';
@@ -138,7 +138,7 @@ try {
   await mkdir(path.join(projectDir, '.local', 'verification'), { recursive: true });
   await writeFile(path.join(projectDir, '.local', 'verification', 'browser-fixture.png'), Buffer.from(screenshot.image!.data, 'base64'));
   check('整页截图与本地原图保存');
-  const fixturePage = (await browsers[0]!.pages()).find(page => page.url() === fixtureUrl)!;
+  const fixturePage = await pageAt(browsers[0]!, fixtureUrl);
   const pageSession = await fixturePage.createCDPSession();
   const windowInfo = await pageSession.send('Browser.getWindowForTarget');
   await pageSession.send('Browser.setWindowBounds', { windowId: windowInfo.windowId, bounds: { windowState: 'minimized' } });
@@ -229,7 +229,7 @@ try {
   const offlineTab = await call('chrome_new_tab', { profileId: first.profileId, url: offlineUrl }) as JsonObject;
   const offlineTarget = { profileId: first.profileId, tabId: offlineTab.tabId };
   await call('chrome_wait', { ...offlineTarget, expression: 'document.readyState === "complete"' });
-  const offlinePage = (await browsers[0]!.pages()).find(page => page.url() === offlineUrl); assert.ok(offlinePage);
+  const offlinePage = await pageAt(browsers[0]!, offlineUrl);
   try {
     await offlinePage.setOfflineMode(true);
     const job = await call('chrome_task_submit', { ...offlineTarget, name: '断网即停', captureOnFailure: false, stepTimeoutMs: 5000, steps: [

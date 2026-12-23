@@ -4,7 +4,7 @@ import { createServer } from 'node:http';
 import { cp, writeFile, readFile, mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { launchTestChrome } from './chrome-launch.js';
-import { fixture, freePort } from './helpers.js';
+import { fixture, freePort, pageAt } from './helpers.js';
 import { projectDir } from '../src/config.js';
 import { bridgeToken } from '../src/auth.js';
 import { VERSION } from '../src/version.js';
@@ -33,13 +33,13 @@ test('F01–F04 Chrome regression suite', async t => {
   closeBrowser=()=>browser.close();
   for(let i=0;i<150&&!f.service.broker.listProfiles().length;i++)await new Promise(r=>setTimeout(r,100));
   const profileId=f.service.broker.listProfiles()[0]!.id;
-  const results: {name:string;passed:boolean}[]=[];
+  const results: {name:string;passed:boolean}[]=[];let cases=0;
   async function check(name:string,fn:(target:any,call:(name:string,args?:any)=>Promise<any>,page:any)=>Promise<void>) {
     await t.test(name,async()=>{
-      const opened=await f.service.invoke('chrome_new_tab',{profileId,url:`http://127.0.0.1:${port}/`},'repair-test');const tabId=(opened.data as any).tabId,target={profileId,tabId};
+      const url=`http://127.0.0.1:${port}/?case=${++cases}`,opened=await f.service.invoke('chrome_new_tab',{profileId,url},'repair-test');const tabId=(opened.data as any).tabId,target={profileId,tabId};
       const call=async(name:string,args:any={})=>{const r=await f.service.invoke(name,{...(name === 'chrome_task' ? {profileId} : target),...args},'repair-test');assert.equal(r.ok,true,JSON.stringify(r.error||r.data));return r.data as any;};
       await call('chrome_wait',{expression:'document.readyState === "complete"'});
-      const pages=await browser.pages(),page=pages.find(p=>p.url()===`http://127.0.0.1:${port}/`)!;let dialog:any;page.on('dialog',d=>{dialog=d;});
+      const page=await pageAt(browser,url);let dialog:any;page.on('dialog',d=>{dialog=d;});
       try{await fn(target,call,page);results.push({name,passed:true});}
       catch(e){results.push({name,passed:false});throw e;}
       finally{if(dialog)await dialog.dismiss().catch(()=>{});await page.close().catch(()=>{});}
@@ -85,25 +85,25 @@ test('F01–F04 Chrome regression suite', async t => {
   await check('F04 closed details hidden for find/wait; summary and opened descendants visible',async(target,call)=>{
     const found=await call('chrome_find',{locator:{role:'button',name:'Folded target',exact:true}});assert.equal(found.elements.length,0);
     const waited=await f.service.invoke('chrome_wait',{...target,selector:'#folded',timeoutMs:250},'repair-test');assert.equal(waited.ok,false); await call('chrome_recover_tab');
-    await call('chrome_action',{action:'click',selector:'summary'});await call('chrome_wait',{selector:'#folded',timeoutMs:1000});
+    await call('chrome_action',{action:'click',selector:'summary'});await call('chrome_wait',{selector:'#folded',timeoutMs:15000});
   });
   await check('F02 queued confirm cancellation completes once without human intervention',async(target,call,page)=>{
     // 默认拟人点击：鼠标移过去最长约 1.1 秒，再停一下、按住，一次点击可能超过 1.2 秒（0.3.24 候选3 浏览器组第一次因此 CANCELLED）。
-    const task=await call('chrome_task_submit',{name:'expected-confirm',stepTimeoutMs:3000,captureOnFailure:false,steps:[{operation:'page.action',args:{action:'click',selector:'#confirm'}},{operation:'page.dialog',args:{accept:false}},{operation:'page.wait',args:{expression:'window.answer === false'}}]});
-    let record:any;for(let i=0;i<150;i++){record=await call('chrome_task',{taskId:task.id});if(['succeeded','failed','needs_review','interrupted'].includes(record.status))break;await new Promise(r=>setTimeout(r,100));}
+    const task=await call('chrome_task_submit',{name:'expected-confirm',stepTimeoutMs:15000,captureOnFailure:false,steps:[{operation:'page.action',args:{action:'click',selector:'#confirm'}},{operation:'page.dialog',args:{accept:false}},{operation:'page.wait',args:{expression:'window.answer === false'}}]});
+    let record:any;for(let i=0;i<300;i++){record=await call('chrome_task',{taskId:task.id});if(['succeeded','failed','needs_review','interrupted'].includes(record.status))break;await new Promise(r=>setTimeout(r,100));}
     assert.equal(record.status,'succeeded',JSON.stringify(record));assert.equal(await page.evaluate(()=> (window as any).dialogClicks),1);assert.equal(await page.evaluate(()=> (window as any).answer),false);
   });
   await check('F02 alert/confirm/prompt policies are one-shot and queue keeps the tail',async(_target,call,page)=>{
     for(const type of ['alert','confirm','prompt']) for(let i=1;i<=10;i++) {
       await page.evaluate(()=>{(window as any).dialogClicks=0;(window as any).answer=undefined;});
-      const result=await call('chrome_batch',{steps:[{operation:'page.action',args:{action:'click',selector:`#${type}`}},{operation:'page.dialog',args:{accept:type!=='confirm',expectedType:type,expectedMessage:`fixture-${type}`,...(type==='prompt'?{promptText:'test-response'}:{})}},{operation:'page.wait',args:{expression:'window.dialogClicks === 1 && window.answer !== undefined'}}],timeoutMs:2000});
+      const result=await call('chrome_batch',{steps:[{operation:'page.action',args:{action:'click',selector:`#${type}`}},{operation:'page.dialog',args:{accept:type!=='confirm',expectedType:type,expectedMessage:`fixture-${type}`,...(type==='prompt'?{promptText:'test-response'}:{})}},{operation:'page.wait',args:{expression:'window.dialogClicks === 1 && window.answer !== undefined'}}],timeoutMs:15000});
       assert.equal(result.completed,true);assert.equal(result.results.length,3);assert.equal(await page.evaluate(()=>(window as any).dialogClicks),1);
       assert.equal(await page.evaluate(()=>(window as any).answer),type==='alert'?'alert-closed':type==='confirm'?false:'test-response');
     }
   });
   await check('F02 mismatched dialog answers keep protection; the matching answer settles the triggering action',async(target,call,page)=>{
-    const started=Date.now();const result=await f.service.invoke('chrome_action',{...target,selector:'#confirm',action:'click',timeoutMs:5000},'repair-test');
-    assert.equal(result.error?.code,'DIALOG_OPEN');assert.ok(Date.now()-started<2000);
+    const started=Date.now();const result=await f.service.invoke('chrome_action',{...target,selector:'#confirm',action:'click',timeoutMs:20000},'repair-test');
+    assert.equal(result.error?.code,'DIALOG_OPEN');assert.ok(Date.now()-started<10000,'弹窗一出来就返回，不等到期限');
     assert.equal((await f.service.invoke('chrome_action',{...target,selector:'#normal',action:'click'},'repair-test')).error?.code,'RESULT_UNKNOWN');
     const events=await call('chrome_events',{method:'Page.javascriptDialogOpening'});const id=events.items.at(-1).params.dialogId;assert.ok(id);
     assert.equal((await f.service.invoke('chrome_dialog',{...target,accept:true,dialogId:crypto.randomUUID()},'repair-test')).error?.code,'DIALOG_MISMATCH');

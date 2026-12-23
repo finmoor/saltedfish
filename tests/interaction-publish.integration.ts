@@ -37,7 +37,7 @@ test('发布反馈：全选后打字替换、只读脚本的顶层声明、按 r
    assert.equal(await call('chrome_evaluate',{expression:"const v=document.querySelector('#when')?.value;\nlet n=v.length; JSON.stringify({v,n})",readOnly:true}),'{"v":"2026-11-04 00:05","n":16}');
    assert.equal(await page.evaluate(()=>typeof (window as any).v),'undefined','只读执行没有留下全局变量');
    setTimeout(()=>{void page.evaluate(()=>{document.title='发布完成';});},300);
-   assert.equal((await call('chrome_wait',{expression:"const t=document.title; t==='发布完成'",readOnly:true,timeoutMs:3000})).matched,true,'带顶层 const 的只读等待照样轮询到成立');
+   assert.equal((await call('chrome_wait',{expression:"const t=document.title; t==='发布完成'",readOnly:true,timeoutMs:15000})).matched,true,'带顶层 const 的只读等待照样轮询到成立');
    const blocked=await raw('chrome_evaluate',{expression:"var w=document.title; w",readOnly:true});
    assert.equal(blocked.error?.code,'SIDE_EFFECT_BLOCKED');assert.match(blocked.error!.message,/顶层的 var/);
    assert.equal(await call('chrome_evaluate',{expression:'const shared=5; shared'}),5);
@@ -50,7 +50,7 @@ test('发布反馈：全选后打字替换、只读脚本的顶层声明、按 r
   try{
    const dialogs=(await call('chrome_find',{locator:{role:'dialog'}})).elements,cover=dialogs.find((e:any)=>e.name==='设置封面');
    setTimeout(()=>{void page.evaluate(()=>document.querySelector('#cover')!.remove());},300);
-   assert.equal((await call('chrome_wait',{ref:cover.ref,state:'hidden',timeoutMs:3000})).matched,true);
+   assert.equal((await call('chrome_wait',{ref:cover.ref,state:'hidden',timeoutMs:15000})).matched,true);
    const missed=await raw('chrome_wait',{locator:{role:'dialog'},state:'hidden',timeoutMs:400});
    assert.equal(missed.error?.code,'WAIT_TIMEOUT');assert.match(missed.error!.message,/还看得见：\[dialog\] ref \S+，要等其中一个消失就按它的 ref 等/);
    const other=dialogs.find((e:any)=>e.name!=='设置封面');

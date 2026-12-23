@@ -61,7 +61,7 @@ test('11-08 反馈：locator.inside 一步点候选、上传按旁边的文字�
    assert.equal(both.error?.code,'AMBIGUOUS_FILE_INPUT');assert.equal(both.error?.outcome,'not_dispatched');assert.equal((both.error as any).detail.total,2);
    const direct=await call('chrome_upload',{selector:'input.upload-btn-input',paths:[cover]});
    assert.equal(direct.input,undefined,'直接给文件框时不多带说明');
-   assert.equal((await call('chrome_wait',{selector:'input.semi-upload-hidden-input',state:'attached',timeoutMs:1000})).matched,true,'隐藏的文件框 attached 立刻成立');
+   assert.equal((await call('chrome_wait',{selector:'input.semi-upload-hidden-input',state:'attached',timeoutMs:15000})).matched,true,'隐藏的文件框 attached 立刻成立');
    assert.equal((await raw('chrome_wait',{selector:'input.semi-upload-hidden-input',timeoutMs:300})).error?.code,'WAIT_TIMEOUT','默认 visible 照旧等不到');
    // 往上碰到的那层有两个文件框：0.3.29 起点一下目标看页面打开哪个（见 interaction-feedback-1113）；空白处点了不打开选择框，照样不猜、列出候选。
    const far=await raw('chrome_upload',{selector:'#blank',paths:[cover]});

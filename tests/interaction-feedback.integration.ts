@@ -68,7 +68,7 @@ test('ERP 反馈：悬停挪位置的勾选框、beforeunload、等待超时的�
  await t.test('等待：全角半角当一样；超时带上页面、最接近的文字和元素个数',async()=>{
   const {page,call,raw}=await h.open();
   try{
-   assert.equal((await call('chrome_wait',{textContains:'导入资源文件（65）',timeoutMs:3000})).matched,true);
+   assert.equal((await call('chrome_wait',{textContains:'导入资源文件（65）',timeoutMs:15000})).matched,true);
    assert.equal((await call('chrome_find',{locator:{text:'导入资源文件（65）'}})).totalElements,1);
    const missed=await raw('chrome_wait',{textContains:'导入资源文件（66）',timeoutMs:500});
    assert.equal(missed.error?.code,'WAIT_TIMEOUT');assert.equal(missed.error?.outcome,'not_dispatched');

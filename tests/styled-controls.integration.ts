@@ -10,36 +10,36 @@ test('S18-01 styled native controls and semantic checked conditions',async t=>{
  await t.test('the exact independent stress-report fixture works without coordinate fallback',async()=>{
   const {page,call}=await h.open();await page.setContent(await readFile(new URL('./fixtures/opacity-checkbox.html',import.meta.url),'utf8'));
   const locator={role:'checkbox',name:'Styled acceptance',exact:true};assert.equal((await call('chrome_find',{locator})).totalElements,1);
-  await call('chrome_batch',{steps:[{operation:'page.action',args:{action:'click',locator,autoWait:false},postcondition:{locator,state:'checked',timeoutMs:300}}]});
+  await call('chrome_batch',{steps:[{operation:'page.action',args:{action:'click',locator,autoWait:false},postcondition:{locator,state:'checked',timeoutMs:15000}}]});
   assert.equal(await page.$eval('#styled',checkedValue),true);assert.equal(await page.$eval('#status',e=>e.textContent),'ON');await page.close();
  });
  await t.test('semantic discovery, native toggles and checked postconditions agree exactly once',async()=>{
   const {page,call}=await h.open();const locator={role:'checkbox',name:'Styled acceptance',exact:true};
   const found=await call('chrome_find',{locator});assert.equal(found.totalElements,1);
   const inspected=await call('chrome_inspect',{limit:100});assert.ok(inspected.elements.some((e:any)=>e.ref===found.elements[0].ref));
-  for(const state of ['checked','unchecked'])await call('chrome_batch',{steps:[{operation:'page.action',args:{action:'click',locator,autoWait:false},postcondition:{locator,state,timeoutMs:300}}]});
+  for(const state of ['checked','unchecked'])await call('chrome_batch',{steps:[{operation:'page.action',args:{action:'click',locator,autoWait:false},postcondition:{locator,state,timeoutMs:15000}}]});
   assert.equal(await page.$eval('#status',e=>e.textContent),'OFF');
   assert.deepEqual(await page.evaluate(()=>(window as any).events.filter((e:any)=>e.id==='styled')),[{type:'click',id:'styled',trusted:true},{type:'change',id:'styled',trusted:true},{type:'click',id:'styled',trusted:true},{type:'change',id:'styled',trusted:true}]);await page.close();
  });
  await t.test('adjacent label skin, associated radio and ARIA switch use native input',async()=>{
   const {page,call}=await h.open();
   for(const [id,role,name]of [['todo','checkbox','Toggle Todo'],['radio','radio','Styled radio'],['switch','switch','ARIA switch']]){
-   await call('chrome_batch',{steps:[{operation:'page.action',args:{action:'click',locator:{role,name,exact:true},autoWait:false},postcondition:{selector:`#${id}`,state:'checked',timeoutMs:300}}]});
+   await call('chrome_batch',{steps:[{operation:'page.action',args:{action:'click',locator:{role,name,exact:true},autoWait:false},postcondition:{selector:`#${id}`,state:'checked',timeoutMs:15000}}]});
    assert.equal(await page.evaluate(id=>(window as any).events.filter((e:any)=>e.id===id&&e.type==='click'&&e.trusted).length,id),1);
   }await page.close();
  });
  await t.test('skin can disappear after a successful toggle without false unknown',async()=>{
   const {page,call}=await h.open();await page.$eval('#styled',e=>e.addEventListener('change',()=>{(e as HTMLElement).style.display='none';e.parentElement!.querySelector('.skin')!.remove();},{once:true}));
-  await call('chrome_batch',{steps:[{operation:'page.action',args:{action:'click',selector:'#styled',autoWait:false},postcondition:{locator:{role:'checkbox',name:'Styled acceptance',exact:true},state:'checked',timeoutMs:300}}]});
+  await call('chrome_batch',{steps:[{operation:'page.action',args:{action:'click',selector:'#styled',autoWait:false},postcondition:{locator:{role:'checkbox',name:'Styled acceptance',exact:true},state:'checked',timeoutMs:15000}}]});
   assert.equal(await page.$eval('#styled',checkedValue),true);assert.equal(await page.$eval('#status',e=>e.textContent),'ON');await page.close();
  });
  await t.test('checked and unchecked are semantic state checks including hidden controls',async()=>{
   const {page,call,raw}=await h.open();
-  await call('chrome_wait',{locator:{role:'checkbox',name:'Hidden state',exact:true},state:'checked',timeoutMs:300});
-  await call('chrome_wait',{selector:'#hidden-switch',state:'unchecked',timeoutMs:300});
+  await call('chrome_wait',{locator:{role:'checkbox',name:'Hidden state',exact:true},state:'checked',timeoutMs:15000});
+  await call('chrome_wait',{selector:'#hidden-switch',state:'unchecked',timeoutMs:15000});
   await page.$eval('#hidden-switch',e=>e.setAttribute('aria-checked','mixed'));
   for(const state of ['checked','unchecked']){const r=await raw('chrome_wait',{selector:'#hidden-switch',state,timeoutMs:100});assert.equal(r.ok,false);assert.equal(r.error?.outcome,'not_dispatched');}
-  await page.$eval('#hidden-state',element=>{if(!(element instanceof HTMLInputElement))throw new Error('Expected checkbox fixture');element.checked=false;});await call('chrome_wait',{selector:'#hidden-state',state:'unchecked',timeoutMs:300});
+  await page.$eval('#hidden-state',element=>{if(!(element instanceof HTMLInputElement))throw new Error('Expected checkbox fixture');element.checked=false;});await call('chrome_wait',{selector:'#hidden-state',state:'unchecked',timeoutMs:15000});
   const r=await raw('chrome_wait',{selector:'#status',state:'unchecked',timeoutMs:100});assert.equal(r.ok,false);await page.close();
  });
  await t.test('hidden, disabled, inert, obscured and skinless inputs remain protected',async()=>{

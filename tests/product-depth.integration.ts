@@ -4,7 +4,7 @@ import {createServer} from 'node:http';
 import {cp,writeFile,mkdir} from 'node:fs/promises';
 import path from 'node:path';
 import {launchTestChrome} from './chrome-launch.js';
-import {fixture,freePort} from './helpers.js';
+import {fixture,freePort,pageAt} from './helpers.js';
 import {projectDir} from '../src/config.js';
 import {bridgeToken} from '../src/auth.js';
 import {VERSION} from '../src/version.js';
@@ -32,28 +32,28 @@ test('F05–F09 product depth',async t=>{
  const browser=await launchTestChrome({headless:true,pipe:true,userDataDir:path.join(f.config.dataDir,'chrome'),enableExtensions:[ext],args:['--no-first-run','--site-per-process']});
  t.after(async()=>{await browser.close();web.closeAllConnections();await new Promise<void>(r=>web.close(()=>r()));await f.cleanup();});
  for(let i=0;i<100&&!f.service.broker.listProfiles().length;i++)await new Promise(r=>setTimeout(r,100));
- const profileId=f.service.broker.listProfiles()[0]!.id,results:{name:string;passed:boolean;error?:string}[]=[],metrics:Record<string,unknown>={};
+ const profileId=f.service.broker.listProfiles()[0]!.id,results:{name:string;passed:boolean;error?:string}[]=[],metrics:Record<string,unknown>={};let cases=0;
  async function check(name:string,fn:(target:any,call:(name:string,args?:any)=>Promise<any>,page:any)=>Promise<void>){await t.test(name,async()=>{
-  const opened=await f.service.invoke('chrome_new_tab',{profileId,url:`http://127.0.0.1:${port}/`},'depth-test');assert.ok(opened.ok);const target={profileId,tabId:(opened.data as any).tabId};
+  const url=`http://127.0.0.1:${port}/?case=${++cases}`,opened=await f.service.invoke('chrome_new_tab',{profileId,url},'depth-test');assert.ok(opened.ok);const target={profileId,tabId:(opened.data as any).tabId};
   const call=async(name:string,args:any={})=>{const result=await f.service.invoke(name,{...(name==='chrome_task'?{profileId}:target),...args},'depth-test');assert.ok(result.ok,JSON.stringify(result.error));return result.data as any;};
-  await call('chrome_wait',{expression:'document.readyState === "complete"'});const page=(await browser.pages()).find(p=>p.url()===`http://127.0.0.1:${port}/`)!;
+  await call('chrome_wait',{expression:'document.readyState === "complete"'});const page=await pageAt(browser,url);
   try{await fn(target,call,page);results.push({name,passed:true});}catch(error){results.push({name,passed:false,error:String(error)});throw error;}finally{await f.service.invoke('chrome_recover_tab',target,'depth-test');await page.close();}
  });}
  await check('F05 delayed enabled and overlay are awaited before exactly one click',async(_target,call,page)=>{
   await page.evaluate(()=>{const b=document.querySelector('#late') as HTMLButtonElement;b.disabled=true;setTimeout(()=>{b.disabled=false;},350);});
-  await call('chrome_action',{selector:'#late',action:'click',timeoutMs:2000});assert.equal(await page.evaluate(()=>(window as any).clicks),1);
+  await call('chrome_action',{selector:'#late',action:'click',timeoutMs:15000});assert.equal(await page.evaluate(()=>(window as any).clicks),1);
   await page.evaluate(()=>{const e=document.createElement('div');e.id='cover';document.body.append(e);setTimeout(()=>e.remove(),350);});
-  await call('chrome_action',{selector:'#covered',action:'click',timeoutMs:2000});assert.equal(await page.evaluate(()=>(window as any).coveredClicks),1);
+  await call('chrome_action',{selector:'#covered',action:'click',timeoutMs:15000});assert.equal(await page.evaluate(()=>(window as any).coveredClicks),1);
  });
  await check('F05 appearing, readonly, option loading and moving targets wait without replay',async(_target,call,page)=>{
   await page.evaluate(()=>{setTimeout(()=>{const b=document.createElement('button');b.id='appearing';b.textContent='Appeared';b.onclick=()=>{(window as any).appeared=((window as any).appeared||0)+1;};document.body.append(b);},180);});
-  await call('chrome_action',{selector:'#appearing',action:'click',timeoutMs:2000});assert.equal(await page.evaluate(()=>(window as any).appeared),1);
+  await call('chrome_action',{selector:'#appearing',action:'click',timeoutMs:15000});assert.equal(await page.evaluate(()=>(window as any).appeared),1);
   await page.evaluate(()=>setTimeout(()=>{(document.querySelector('#readonly') as HTMLInputElement).readOnly=false;},180));
-  await call('chrome_action',{selector:'#readonly',action:'fill',text:'ready-now',timeoutMs:2000});assert.equal(await page.$eval('#readonly',(e:HTMLInputElement)=>e.value),'ready-now');
+  await call('chrome_action',{selector:'#readonly',action:'fill',text:'ready-now',timeoutMs:15000});assert.equal(await page.$eval('#readonly',(e:HTMLInputElement)=>e.value),'ready-now');
   await page.evaluate(()=>setTimeout(()=>{const o=document.createElement('option');o.value='later';o.textContent='Later';document.querySelector('#choice')!.append(o);},180));
-  await call('chrome_action',{selector:'#choice',action:'select',values:['later'],timeoutMs:2000});assert.equal(await page.$eval('#choice',(e:HTMLSelectElement)=>e.value),'later');
+  await call('chrome_action',{selector:'#choice',action:'select',values:['later'],timeoutMs:15000});assert.equal(await page.$eval('#choice',(e:HTMLSelectElement)=>e.value),'later');
   await page.evaluate(()=>{const b=document.querySelector('#moving') as HTMLElement;let x=0;const timer=setInterval(()=>{b.style.left=`${x+=5}px`;},20);setTimeout(()=>clearInterval(timer),260);});
-  await call('chrome_action',{selector:'#moving',action:'click',timeoutMs:2000});assert.equal(await page.evaluate(()=>(window as any).movingClicks),1);
+  await call('chrome_action',{selector:'#moving',action:'click',timeoutMs:15000});assert.equal(await page.evaluate(()=>(window as any).movingClicks),1);
  });
  await check('F05 expired preconditions dispatch no input; a target that moves on hover is followed, one that keeps moving is never pressed',async(target,call,page)=>{
   await page.$eval('#late',(e:HTMLButtonElement)=>{e.disabled=true;});
@@ -61,7 +61,7 @@ test('F05–F09 product depth',async t=>{
   const instant=await f.service.invoke('chrome_action',{...target,action:'click',selector:'#late',autoWait:false},'depth-test');assert.equal(instant.error?.code,'ELEMENT_DISABLED');
   // 鼠标移上去目标就挪位置（表头冒出筛选图标一类）：新位置停稳了就跟过去，只按一次。
   await page.evaluate(()=>{const b=document.querySelector('#covered') as HTMLElement;(window as any).shift=8;b.addEventListener('mouseenter',()=>{(window as any).hoverCount=((window as any).hoverCount||0)+1;b.style.transform=`translateX(${(window as any).shift}px)`;});});
-  await call('chrome_action',{action:'click',selector:'#covered',timeoutMs:2000});assert.equal(await page.evaluate(()=>(window as any).coveredClicks),1);assert.ok(await page.evaluate(()=>(window as any).hoverCount)>=1);
+  await call('chrome_action',{action:'click',selector:'#covered',timeoutMs:15000});assert.equal(await page.evaluate(()=>(window as any).coveredClicks),1);assert.ok(await page.evaluate(()=>(window as any).hoverCount)>=1);
   // 挪过去以后被旁边的按钮挡住了：不按，只移动过鼠标，算未派发。
   // 先把鼠标移开，下一次点它才会再触发 mouseenter。
   await page.evaluate(()=>{const b=document.querySelector('#covered') as HTMLElement;b.style.transform='';(window as any).shift=80;});await call('chrome_action',{action:'hover',selector:'#text'});

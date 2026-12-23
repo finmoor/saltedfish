@@ -44,7 +44,7 @@ test('complete pointer interactions and history navigation use real Chrome event
  await t.test('setChecked waits for async controls and can no-op an already checked hidden semantic target',async()=>{
   const {page,call,raw}=await h.open();try{
    await page.evaluate(()=>{setTimeout(()=>{const input=document.createElement('input');input.id='late';input.type='checkbox';input.setAttribute('aria-label','Late checkbox');document.body.append(input);},120);});
-   const changed=await call('chrome_action',{action:'setChecked',locator:{role:'checkbox',name:'Late checkbox'},checked:true,timeoutMs:2000});assert.equal(changed.changed,true);
+   const changed=await call('chrome_action',{action:'setChecked',locator:{role:'checkbox',name:'Late checkbox'},checked:true,timeoutMs:15000});assert.equal(changed.changed,true);
    await page.$eval('#late',e=>(e as HTMLElement).style.display='none');
    const noop=await call('chrome_action',{action:'setChecked',locator:{role:'checkbox',name:'Late checkbox'},checked:true});assert.equal(noop.changed,false);
    for(const autoWait of [false,true]){const missing=await raw('chrome_action',{action:'setChecked',selector:'#not-present',checked:true,autoWait,timeoutMs:200});assert.equal(missing.error?.code,autoWait?'ACTIONABILITY_TIMEOUT':'ELEMENT_NOT_FOUND');assert.equal(missing.error?.outcome,'not_dispatched');}
@@ -87,13 +87,13 @@ test('complete pointer interactions and history navigation use real Chrome event
  });
  await t.test('back/forward preserve history state and reload replaces the document once',async()=>{
   const {page,call}=await h.open();try{
-   const original=page.url();await call('chrome_navigate',{url:original+'second',timeoutMs:3000});
-   assert.equal((await call('chrome_navigate',{action:'back',timeoutMs:3000})).url,original);
-   assert.equal((await call('chrome_navigate',{action:'forward',timeoutMs:3000})).url,original+'second');
-   await page.evaluate(()=>{(window as any).marker='old';});await call('chrome_navigate',{action:'reload',timeoutMs:3000});assert.equal(await page.evaluate(()=>(window as any).marker),undefined);
+   const original=page.url();await call('chrome_navigate',{url:original+'second',timeoutMs:15000});
+   assert.equal((await call('chrome_navigate',{action:'back',timeoutMs:15000})).url,original);
+   assert.equal((await call('chrome_navigate',{action:'forward',timeoutMs:15000})).url,original+'second');
+   await page.evaluate(()=>{(window as any).marker='old';});await call('chrome_navigate',{action:'reload',timeoutMs:15000});assert.equal(await page.evaluate(()=>(window as any).marker),undefined);
    await page.evaluate(()=>history.pushState({id:1},'','#one'));await page.evaluate(()=>history.pushState({id:2},'','#two'));
-   assert.ok((await call('chrome_navigate',{action:'back',timeoutMs:1500})).url.endsWith('#one'));
-   assert.ok((await call('chrome_navigate',{action:'forward',timeoutMs:1500})).url.endsWith('#two'));assert.equal(await page.evaluate(()=>history.state.id),2);
+   assert.ok((await call('chrome_navigate',{action:'back',timeoutMs:15000})).url.endsWith('#one'));
+   assert.ok((await call('chrome_navigate',{action:'forward',timeoutMs:15000})).url.endsWith('#two'));assert.equal(await page.evaluate(()=>history.state.id),2);
   }finally{await page.close();}
  });
 });

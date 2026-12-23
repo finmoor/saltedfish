@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {createServer} from 'node:http';
 import {interactionHarness} from './interaction-harness.js';
-import {freePort} from './helpers.js';
+import {freePort,pageAt} from './helpers.js';
 
 // 新文档加载前注入脚本（initScript），用真 Chrome 复现抓取内容平台主页时漏掉首屏请求的场景：
 // 页面一加载就自己用 fetch 和 XHR 各请求一次作品列表（像一些内容平台主页的首屏），开完页面再 evaluate 装钩子就晚了。
@@ -93,7 +93,7 @@ const notGlobal = 1;`;
   await call('chrome_wait',{tabId,expression:"!!document.querySelector('#same').contentWindow.__frameRan",readOnly:true,timeoutMs:10000});
   assert.equal(await read(tabId,'window.__seen'),`${base}/page`);
   assert.equal(await read(tabId,"document.querySelector('#same').contentWindow.__seen"),`${base}/frame`,'同源 iframe 在同一个进程里，也跑了');
-  const pages=await h.browser.pages(),target=pages.find(p=>p.url()===`${base}/page`)!;assert.ok(target);
+  const target=await pageAt(h.browser,`${base}/page`);
   const cross=await (async()=>{for(let i=0;i<100;i++){const frame=target.frames().find(f=>f.url().startsWith(`http://localhost:${port}/frame`));if(frame&&await frame.evaluate(()=>(window as any).__frameRan===true).catch(()=>false))return frame;await new Promise(r=>setTimeout(r,100));}})();
   assert.ok(cross,'跨进程 iframe 加载出来了');
   assert.equal(await cross!.evaluate(()=>(window as any).__seen),undefined,'跨进程 iframe 是另一个调试会话，不跑');

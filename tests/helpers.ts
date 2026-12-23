@@ -6,6 +6,7 @@ import { randomBytes, randomUUID, randomInt } from 'node:crypto';
 import { once } from 'node:events';
 import {pathToFileURL} from 'node:url';
 import { WebSocket } from 'ws';
+import type { Browser } from 'puppeteer-core';
 import { projectDir, type Config } from '../src/config.js';
 import { startServer } from '../src/http-server.js';
 import { BRIDGE_PROTOCOL, CAPABILITY, EXTENSION_CAPABILITIES, errorInfo, type JsonObject, type WireCommand } from '../src/shared.js';
@@ -31,6 +32,13 @@ export async function testDirectory() {
     if (!path.resolve(directory).startsWith(path.resolve(root) + path.sep)) throw new Error('Unsafe cleanup target');
     await rm(directory, { recursive: true, force: true, maxRetries: 3, retryDelay: 200 });
   } };
+}
+// 扩展说标签页开好了，puppeteer 不一定已经看到：等它出现，不要直接翻 browser.pages()。
+// 同一个浏览器里各用例的网址要不同，否则会认到上一个用例没关掉的页面，后面跟着一串错。
+export async function pageAt(browser: Browser, url: string) {
+  const page = await (await browser.waitForTarget(target => target.type() === 'page' && target.url() === url)).page();
+  if (!page) throw new Error(`没有等到页面 ${url}`);
+  return page;
 }
 // Windows 上杀毒软件/索引器会短暂占住文件；PowerShell 子进程以不共享删除的方式打开文件，复现这种瞬时共享冲突。
 // 用 Thread.Sleep 不用 Start-Sleep：后者首次调用要加载模块，全量测试并行时 350ms 实际占住 800ms，超出重试预算（约 620ms）。

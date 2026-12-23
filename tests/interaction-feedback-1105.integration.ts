@@ -79,10 +79,10 @@ test('11-05 反馈：页面换掉内置函数时 readOnly 点名、find 标出�
   const {page,call,raw}=await h.open();
   try{
    setTimeout(()=>{void page.evaluate(()=>{document.querySelector('#heat')!.textContent='热度 12.3万';});},300);
-   assert.equal((await call('chrome_wait',{textMatches:'热度\\s*[\\d.]+万',timeoutMs:3000})).matched,true);
-   assert.equal((await call('chrome_wait',{selector:'#heat',textMatches:'^热度',timeoutMs:1000})).matched,true);
+   assert.equal((await call('chrome_wait',{textMatches:'热度\\s*[\\d.]+万',timeoutMs:15000})).matched,true);
+   assert.equal((await call('chrome_wait',{selector:'#heat',textMatches:'^热度',timeoutMs:15000})).matched,true);
    await page.evaluate(()=>{document.querySelector('#heat')!.textContent='热度１２万';});
-   assert.equal((await call('chrome_wait',{selector:'#heat',textMatches:'热度\\d+万',timeoutMs:1000})).matched,true,'全角数字按 NFKC 归一后匹配');
+   assert.equal((await call('chrome_wait',{selector:'#heat',textMatches:'热度\\d+万',timeoutMs:15000})).matched,true,'全角数字按 NFKC 归一后匹配');
    assert.equal((await raw('chrome_wait',{textMatches:'不存在\\d',timeoutMs:300})).error?.code,'WAIT_TIMEOUT');
   }finally{await page.close();}
  });

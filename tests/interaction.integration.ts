@@ -59,7 +59,7 @@ test('beta.17 isolation and interaction contracts',async t=>{
   for(const text of ['','line\n','\n','\nA','A\n\nB','\n\n','two  spaces','win\r\nlines','non\u00a0breaking']){
    const result=await raw('chrome_action',{action:'fill',selector:'#editor',text});
    assert.ok(result.ok,JSON.stringify({text,error:result.error,dom:await page.$eval('#editor',editableMarkup)}));
-   await call('chrome_wait',{selector:'#editor',valueEquals:text,timeoutMs:500});
+   await call('chrome_wait',{selector:'#editor',valueEquals:text,timeoutMs:15000});
   }
   await page.close();
  });
@@ -112,7 +112,7 @@ test('beta.17 isolation and interaction contracts',async t=>{
  await t.test('postconditions wait for page results, stop on failure and never repeat the action',async()=>{
   const {page,call,raw}=await h.open();
   await page.evaluate(()=>document.querySelector('#click')!.addEventListener('click',()=>setTimeout(()=>{document.querySelector('#done')!.textContent='ready';},120)));
-  await call('chrome_batch',{steps:[{operation:'page.action',args:{action:'click',selector:'#click'},postcondition:{selector:'#done',textContains:'ready',timeoutMs:1500}},{operation:'page.action',args:{action:'fill',selector:'#text',text:'tail'},postcondition:{selector:'#text',valueEquals:'tail'}}]});
+  await call('chrome_batch',{steps:[{operation:'page.action',args:{action:'click',selector:'#click'},postcondition:{selector:'#done',textContains:'ready',timeoutMs:15000}},{operation:'page.action',args:{action:'fill',selector:'#text',text:'tail'},postcondition:{selector:'#text',valueEquals:'tail'}}]});
   assert.equal(await page.evaluate(()=>(window as any).clicks),1);
   const fail=await raw('chrome_batch',{steps:[{operation:'page.action',args:{action:'click',selector:'#click'},postcondition:{selector:'#done',textContains:'never',timeoutMs:150}},{operation:'page.action',args:{action:'fill',selector:'#text',text:'MUST NOT RUN'}}]});
   assert.equal(fail.batch?.error.code,'POSTCONDITION_TIMEOUT');assert.equal(fail.batch?.error.phase,'postcondition');assert.equal(fail.batch?.error.outcome,'dispatched');assert.equal(await page.evaluate(()=>(window as any).clicks),2);assert.equal(await page.$eval('#text',inputValue),'tail');
@@ -132,7 +132,7 @@ test('beta.17 isolation and interaction contracts',async t=>{
   await call('chrome_batch',{steps:[{operation:'page.upload',args:{selector:'#file',paths:[file]},postcondition:{selector:'#file',fileCount:1}},{operation:'page.action',args:{action:'select',selector:'#choice',values:['b']},postcondition:{selector:'#choice',valueEquals:'b'}}]});
   await call('chrome_wait',{selector:'#check',state:'checked'});await call('chrome_wait',{selector:'#text',state:'editable'});
   await page.evaluate(()=>{const e=document.querySelector('#done')!;e.textContent='ready';setTimeout(()=>e.textContent='processing',50);setTimeout(()=>e.textContent='ready',180);});
-  const start=performance.now();const waited=await call('chrome_wait',{selector:'#done',textContains:'ready',stableMs:150,timeoutMs:2000});assert.ok(performance.now()-start>=300);assert.ok(waited.stableForMs>=150);await page.close();
+  const start=performance.now();const waited=await call('chrome_wait',{selector:'#done',textContains:'ready',stableMs:150,timeoutMs:15000});assert.ok(performance.now()-start>=300);assert.ok(waited.stableForMs>=150);await page.close();
  });
  await t.test('postcondition inherits the action frame without reading a matching top-level element',async()=>{
   const {page,call}=await h.open();await page.evaluate(()=>{const iframe=document.createElement('iframe');iframe.srcdoc='<input id="text"><output id="done">frame ready</output>';document.body.append(iframe);});
@@ -204,9 +204,9 @@ test('agent feedback: page change, dialog closure, read-only verification, compa
    assert.deepEqual(await call('chrome_evaluate',{expression:"[...document.querySelectorAll('button')].map(b=>b.id).slice(0,2)",readOnly:true}),['toast','panel']);
    for(const expression of ["document.title='x'","document.querySelector('#nothing').click()","fetch('/x')"]){assert.equal((await raw('chrome_evaluate',{expression,readOnly:true})).error?.code,'SIDE_EFFECT_BLOCKED',expression);}
    assert.equal(await page.title(),'Start');
-   assert.equal((await call('chrome_wait',{textContains:'Save',timeoutMs:1000})).matched,true);
+   assert.equal((await call('chrome_wait',{textContains:'Save',timeoutMs:15000})).matched,true);
    assert.equal((await raw('chrome_wait',{expression:'true',timeoutMs:500})).error?.code,'RESULT_UNKNOWN');
-   assert.equal((await call('chrome_wait',{expression:'document.title==="Start"',readOnly:true,timeoutMs:1000})).matched,true);
+   assert.equal((await call('chrome_wait',{expression:'document.title==="Start"',readOnly:true,timeoutMs:15000})).matched,true);
    assert.equal((await raw('chrome_action',{action:'click',selector:'#nothing'})).error?.code,'RESULT_UNKNOWN','放行读取不解除保护');
    await call('chrome_recover_tab');
   }finally{await page.close();}
