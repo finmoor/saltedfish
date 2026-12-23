@@ -29,7 +29,7 @@ async function nativeProductionSnapshot(){if(process.platform!=='win32')return '
 // 场景清单与 promote-npm 共用同一份：缺项、多项或顺序变化，测试末尾和冻结时都会拒绝。
 const scenarios=await import(new URL('../scripts/release-evidence.mjs',import.meta.url).href);
 // Windows 的多个真实 npm 解包会累计数分钟；整套安装验收留足预算，产品调用和性能门禁的时限另行验证。
-test('npm 分发在独立前缀真实安装，本机/网关/升级/一次信任完整验收', {timeout:process.platform==='win32'?900000:480000}, async t=>{
+test('npm 分发在独立前缀真实安装，本机/网关/升级/一次信任完整验收', {timeout:process.platform==='win32'?1800000:480000}, async t=>{
   assert.ok(npm,'Run with npm run test:npm, or SALTEDFISH_TEST_NPM pointing at npm-cli.js');
   const temp=await testDirectory(),root=temp.directory,home=path.join(root,'用户 home'),prefix=path.join(root,'npm prefix');
   const desktopRegistryRoot='HKCU\\Software\\SaltedFish\\Tests\\Desktop_'+randomUUID().replaceAll('-',''),desktopBefore=await desktopProductionSnapshot();
@@ -57,7 +57,7 @@ test('npm 分发在独立前缀真实安装，本机/网关/升级/一次信任�
     const saved=await json(path.join(folder,'registration.json')),manifest=await json(path.join(folder,'host.json'));assert.equal(saved.registryRoot,nativeRegistryRoot);assert.equal(saved.port,config.port);assert.deepEqual(saved.entry,{command:process.execPath,args:[path.join(scopeHome,'launcher.mjs')]});assert.ok(tree);assert.equal(tree.values.find(value=>value.name==='')?.value,path.join(folder,'host.json'));assert.equal(manifest.path,path.join(folder,'SaltedFish.NativeSettings.exe'));assert.ok(manifest.allowed_origins.includes(unpackedExtensionOrigin(path.join(dataDir,'extension'))));if(extra)assert.ok(manifest.allowed_origins.includes(unpackedExtensionOrigin(extra)));
     for(const[name,sha]of [['SaltedFish.NativeSettings.exe',saved.runnerSha256],['native-launch.json',saved.descriptorSha256],['host.json',saved.manifestSha256]])assert.equal(await hash(path.join(folder,name)),sha);
   }
-  const installNpm=async(target:string)=>exec(process.execPath,[npm,'install','-g',target,'--prefix',prefix,'--ignore-scripts','--offline','--no-audit','--no-fund'],{windowsHide:true,maxBuffer:3*1024*1024,timeout:process.platform==='win32'?120000:60000});
+  const installNpm=async(target:string)=>exec(process.execPath,[npm,'install','-g',target,'--prefix',prefix,'--ignore-scripts','--offline','--no-audit','--no-fund'],{windowsHide:true,maxBuffer:3*1024*1024,timeout:process.platform==='win32'?300000:60000});
   async function clientProbe(callback?:(c:Client)=>Promise<void>){const config=(await json(path.join(home,'data/local/mcp-config.json'))).mcpServers['saltedfish'];const transport=new StdioClientTransport({...config,env:{...process.env,...config.env},stderr:'pipe'}),client=new Client({name:'npm-test',version:'1'});try{await client.connect(transport,{timeout:8000});assert.equal((await client.listTools()).tools.length,46);assert.equal(client.getServerVersion()?.title,'SaltedFish');if(callback)await callback(client);return client.getServerVersion()?.version;}finally{await client.close();}}
   async function variant(version:string,broken=false){
     const folder=path.join(root,version);await cp(packed.stage,folder,{recursive:true});const pkg=await json(path.join(folder,'package.json'));pkg.version=version;await writeFile(path.join(folder,'package.json'),JSON.stringify(pkg,null,2)+'\n');
@@ -122,7 +122,7 @@ test('npm 分发在独立前缀真实安装，本机/网关/升级/一次信任�
     await check('执行中升级拒绝，不打断或重放原操作',async()=>{
       let release!:()=>void,entered!:()=>void;const started=new Promise<void>(r=>entered=r),gate=new Promise<void>(r=>release=r);let calls=0;
       const fake=await fakeProfile(config,'npm-busy',async command=>{if(command.operation==='page.action'){calls++;entered();await gate;}return {done:true};});
-      try{await clientProbe(async c=>{const call=c.callTool({name:'chrome_action',arguments:{profileId:fake.id,tabId:7,action:'click',x:2,y:2}});call.catch(()=>{});try{await started;const before=(await status()).services[0].pid;const denied=await command(['upgrade','--no-fetch'],true);assert.notEqual(denied.code,0);assert.match(denied.stderr,/任务/);assert.equal((await status()).services[0].pid,before);release();assert.equal((await call).isError,false);assert.equal(calls,1);}finally{release();await call.catch(()=>{});}});}finally{release();fake.socket.terminate();}
+      try{await clientProbe(async c=>{const call=c.callTool({name:'chrome_action',arguments:{profileId:fake.id,tabId:7,action:'click',x:2,y:2,timeoutMs:180000}},undefined,{timeout:200000});call.catch(()=>{});try{await started;const before=(await status()).services[0].pid;const denied=await command(['upgrade','--no-fetch'],true);assert.notEqual(denied.code,0);assert.match(denied.stderr,/任务/);assert.equal((await status()).services[0].pid,before);release();assert.equal((await call).isError,false);assert.equal(calls,1);}finally{release();await call.catch(()=>{});}});}finally{release();fake.socket.terminate();}
     });
     await check('明确 upgrade 切换两个角色，配对/六份凭据/一次信任保持',async()=>{
       const pairing=await hash(path.join(config.dataDir,'extension/pairing.json')),before=parseCodex(await readFile(codex,'utf8'));await command(['upgrade','--no-fetch']);const s=await status();assert.equal(s.active.version,nextVersion);assert.ok(s.services.every((x:any)=>x.state==='running'&&x.version===nextVersion));assert.equal(await hash(path.join(config.dataDir,'extension/pairing.json')),pairing);for(const[f,h]of Object.entries(credentials))assert.equal(await hash(path.join(config.dataDir,'clients',f)),h);
@@ -172,7 +172,7 @@ test('npm 分发在独立前缀真实安装，本机/网关/升级/一次信任�
         const url=`http://127.0.0.1:${(registry.address() as AddressInfo).port}/`;
         // 走真实的命令入口：npm 会在命令运行中替换它，Windows 上是正在执行的 .cmd。
         const shim=path.join(prefix,process.platform==='win32'?'saltedfish.cmd':'bin/saltedfish'),env={...process.env,SALTEDFISH_TEST_DESKTOP_REGISTRY_ROOT:desktopRegistryRoot,SALTEDFISH_TEST_NATIVE_REGISTRY_ROOT:nativeRegistryRoot,PATH:path.dirname(process.execPath)+path.delimiter+process.env.PATH};
-        if(process.platform==='win32')await exec('powershell.exe',['-NoProfile','-Command','& $env:SALTEDFISH_TEST_BIN upgrade --registry $env:SALTEDFISH_TEST_REGISTRY --home $env:SALTEDFISH_TEST_HOME; exit $LASTEXITCODE'],{env:{...env,SALTEDFISH_TEST_BIN:shim,SALTEDFISH_TEST_REGISTRY:url,SALTEDFISH_TEST_HOME:scope},windowsHide:true,timeout:120000});
+        if(process.platform==='win32')await exec('powershell.exe',['-NoProfile','-Command','& $env:SALTEDFISH_TEST_BIN upgrade --registry $env:SALTEDFISH_TEST_REGISTRY --home $env:SALTEDFISH_TEST_HOME; exit $LASTEXITCODE'],{env:{...env,SALTEDFISH_TEST_BIN:shim,SALTEDFISH_TEST_REGISTRY:url,SALTEDFISH_TEST_HOME:scope},windowsHide:true,timeout:300000});
         else await exec(shim,['upgrade','--registry',url,'--home',scope],{env,timeout:120000});
         assert.equal(await version(),nextVersion,'新包装回原来的全局目录');assert.ok(await exists(shim),'命令入口还在');assert.ok(npmRequests>0,'经 npm 安装');const installed=npmRequests;
         assert.equal(JSON.parse((await run(['status'])).stdout).active.version,nextVersion,'由新包接着切换');

@@ -21,6 +21,8 @@ async function harness(t: TestContext, names = ['工作 A', '工作 B'], handler
   await page.evaluateOnNewDocument("Object.defineProperty(navigator,'clipboard',{value:{writeText:async value=>{window.copied=value;}}})");
   await page.goto(`http://127.0.0.1:${app.config.port}/#${app.config.token}`);
   await page.waitForSelector('#overview:not([hidden])');
+  // 页面先显示、数据后到：等浏览器列表填好再交给用例。
+  await page.waitForFunction(count => document.querySelectorAll('#example-profile option').length > count, {}, names.length);
   const nav = async (route: string) => { await page.evaluate(route => { location.hash = route; }, route); await page.waitForFunction(route => !document.querySelector<HTMLElement>('#' + route)!.hidden, {}, route);if(route==='setup')await page.waitForSelector('#setup-clients .setup-card'); };
   const unknown = (profileId: string, name: string, tabId = 7) => { const id = app.service.state.begin(profileId, tabId, 'review-regression', name); app.service.state.finish(id, 'unknown', 'FIXTURE_RESULT_UNKNOWN'); return id; };
   return { app, home, browser, page, profiles, nav, unknown };
