@@ -34,6 +34,6 @@ test('missing history and protected destinations fail before dispatch',async()=>
  const protectedTarget=fixture('back');protectedTarget.options.validateUrl=url=>{assert.equal(url,protectedTarget.entries[0]!.url);throw new BrowserError('ADMIN_PAGE_PROTECTED','protected',{phase:'precondition',outcome:'not_dispatched'});};await assert.rejects(navigatePage(protectedTarget.options),(e:any)=>e.code==='ADMIN_PAGE_PROTECTED');assert.equal(protectedTarget.sent.some(x=>x.method==='Page.navigateToHistoryEntry'),false);
 });
 test('history timeout remains unknown without a second navigation and wait=false does not attach observers',async()=>{
- const f=fixture('back');f.options.deadline=Date.now()+60;await assert.rejects(navigatePage(f.options),(e:any)=>e.code==='NAVIGATION_TIMEOUT'&&e.details.outcome==='unknown');assert.equal(f.sent.filter(x=>x.method==='Page.navigateToHistoryEntry').length,1);assert.equal(f.listeners,0);
+ const f=fixture('back');f.options.deadline=Date.now()+400;await assert.rejects(navigatePage(f.options),(e:any)=>e.code==='NAVIGATION_TIMEOUT'&&e.details.outcome==='unknown');assert.equal(f.sent.filter(x=>x.method==='Page.navigateToHistoryEntry').length,1);assert.equal(f.listeners,0);
  const noWait=fixture('reload');noWait.options.wait=false;assert.deepEqual(await navigatePage(noWait.options),{action:'reload',dispatched:true});assert.equal(noWait.listeners,0);
 });

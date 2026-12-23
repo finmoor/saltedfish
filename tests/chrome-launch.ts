@@ -26,6 +26,14 @@ export async function seedChromeUserData(userDataDir: string) {
   await writeFile(file, JSON.stringify(state));
 }
 
+// 全新的 Chrome 第一次光栅化要等显卡驱动，偶尔几秒：GPU 进程堵着，页面主线程同步等它，这期间什么命令都没有回应，用例的第一个动作就超时。
+// 先画一帧，把这段等待放在用例外面。
+async function drawFirstFrame(browser: Browser) {
+  const page = await browser.newPage();
+  try { await page.setContent('<!doctype html><h1>warm up</h1><button>button</button><input value="text">'); await page.screenshot(); }
+  finally { await page.close(); }
+}
+
 // 测试一律经这里启动 Chrome。没给 userDataDir 时不用 puppeteer 自建的临时目录（来不及预置），自己建一个，close 后删掉。
 export async function launchTestChrome(options: LaunchOptions = {}): Promise<Browser> {
   const temporary = options.userDataDir ? undefined : await mkdtemp(path.join(tmpdir(), 'saltedfish-test-chrome-'));
@@ -41,5 +49,6 @@ export async function launchTestChrome(options: LaunchOptions = {}): Promise<Bro
     const close = browser.close.bind(browser);
     browser.close = async () => { try { await close(); } finally { await removeTemporary(); } };
   }
+  if (options.headless !== false) await drawFirstFrame(browser).catch(() => {});
   return browser;
 }

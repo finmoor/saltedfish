@@ -61,7 +61,7 @@ test('cancellation also interrupts a pending Page.navigate reply and removes obs
  const f=fixture();let reply!:(r:any)=>void;f.navigate=()=>new Promise(r=>{reply=r;});const pending=navigatePage(f.options);await pause(10);f.cancel();await assert.rejects(pending,(e:any)=>e.code==='CANCELLED');assert.equal(f.listeners,0);assert.equal(f.navigations,1);reply({frameId:'main',loaderId:'new'});await pause(10);assert.equal(f.navigations,1);
 });
 test('navigation timeout keeps unknown, cleans observers and never stops or repeats navigation',async()=>{
- const f=fixture();f.options.deadline=Date.now()+70;await assert.rejects(navigatePage(f.options),(e:any)=>e.code==='NAVIGATION_TIMEOUT'&&e.details.outcome==='unknown');assert.equal(f.listeners,0);assert.equal(f.navigations,1);
+ const f=fixture();f.options.deadline=Date.now()+400;await assert.rejects(navigatePage(f.options),(e:any)=>e.code==='NAVIGATION_TIMEOUT'&&e.details.outcome==='unknown');assert.equal(f.listeners,0);assert.equal(f.navigations,1);
 });
 test('deadline before dispatch never starts navigation; wait=false needs no observer',async()=>{
  const f=fixture();f.options.deadline=Date.now()-1;await assert.rejects(navigatePage(f.options),(e:any)=>e.code==='DEADLINE_EXCEEDED'&&e.details.outcome==='not_dispatched');assert.equal(f.navigations,0);

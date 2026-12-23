@@ -164,7 +164,8 @@ test('远程请求在异步文件预检期间过期，上传不能迟到执行',
   const principal = { id: `remote:${randomUUID()}:${randomUUID()}`, label: 'deadline', admin: false, profiles: [h.a.id], readOnly: false };
   h.f.service.state.remotePrincipals.set(principal.id, principal);
   (h.f.service as any).checkFiles = async () => { entered = true; await new Promise<void>(resolve => { release = resolve; }); };
-  const pending = h.f.service.invoke('chrome_upload', { profileId: h.a.id, tabId: 7, selector: '#upload', paths: ['C:/synthetic.txt'] }, 'deadline-test', principal, undefined, Date.now() + 50);
-  await until(() => entered); await new Promise(resolve => setTimeout(resolve, 70)); release();
+  const expires = Date.now() + 1500; // 太短的话，电脑忙时还没走到文件预检就过期了，测不到要测的那一步。
+  const pending = h.f.service.invoke('chrome_upload', { profileId: h.a.id, tabId: 7, selector: '#upload', paths: ['C:/synthetic.txt'] }, 'deadline-test', principal, undefined, expires);
+  await until(() => entered); await new Promise(resolve => setTimeout(resolve, expires - Date.now() + 20)); release();
   assert.equal((await pending).error?.code, 'REMOTE_REQUEST_EXPIRED'); assert.ok(!h.hits.some(value => value.endsWith('page.upload')));
 });
