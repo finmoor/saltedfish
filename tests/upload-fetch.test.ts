@@ -84,9 +84,9 @@ function downloads() {
   };
   const store = { get: async () => list.map(entry => ({ ...entry, tabIds: [...entry.tabIds] })), set: async (next: StagedDownload[]) => { list = next; } };
   const fetcher = new UploadFetch(api, store, () => clock, async ms => { clock += ms; });
-  fetcher.setServiceAddress('http://192.168.1.10:17422');
+  const base = 'http://192.168.1.10:17422';
   return {
-    fetcher, items, requested, removed, erased,
+    fetcher: { fetch: (args: Record<string, unknown>, deadline: number) => fetcher.fetch(args, deadline, base), sweep: (open: Set<number>) => fetcher.sweep(open), tabClosed: (tabId: number) => fetcher.tabClosed(tabId) }, items, requested, removed, erased,
     get list() { return list; }, get clock() { return clock; }, set clock(value: number) { clock = value; },
     progress(fn: (item: any, now: number) => void) { progress = fn; },
   };
@@ -179,7 +179,7 @@ test('参数不对、还不知道服务地址：不下载', async () => {
   for (const args of [{ path: '/upload-fetch/zz', filename: 'a', size: 1 }, { path: TOKEN, filename: 'a/b', size: 1 }, { path: TOKEN, filename: '..', size: 1 }, { path: TOKEN, filename: 'a', size: -1 }] as JsonObject[])
     assert.equal((await failure(d.fetcher.fetch(args, d.clock + 1000))).code, 'BROWSER_UPLOAD_INVALID');
   const fresh = new UploadFetch({ download: async () => assert.fail('不该下载'), search: async () => [], removeFile: async () => {}, erase: async () => [], cancel: async () => {} }, { get: async () => [], set: async () => {} });
-  assert.equal((await failure(fresh.fetch({ path: TOKEN, filename: 'a', size: 1 }, Date.now() + 1000))).code, 'BROWSER_UPLOAD_INVALID');
+  assert.equal((await failure(fresh.fetch({ path: TOKEN, filename: 'a', size: 1 }, Date.now() + 1000, ''))).code, 'BROWSER_UPLOAD_INVALID');
   assert.equal(d.requested.length, 0);
 });
 

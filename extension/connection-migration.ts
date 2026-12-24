@@ -1,9 +1,13 @@
 import {parseBrowserConnection} from '../src/browser-connection';
 import {serviceAddress} from '../src/service-address';
 
+/** 到一个服务的连接。machine 是服务报的机器名，只用来显示。 */
+export interface ServiceConnection {serviceUrl:string;token:string;pairingId?:string;managerToken?:string;machine?:string}
 export interface ConnectionSettings {
   profileId:string;label:string;port:number;token:string;enabled:boolean;
-  serviceUrl?:string;pairingId?:string;managerToken?:string;protectedServices?:string[];migrationId?:string;
+  serviceUrl?:string;pairingId?:string;managerToken?:string;machine?:string;protectedServices?:string[];migrationId?:string;
+  // 除主服务外同时连着的服务：别的电脑上的 Agent 也用这个浏览器。
+  others?:ServiceConnection[];
   // 为什么暂停：debugging-canceled 在 Chrome 提示条里点了取消，agent 被 chrome_pause_profile 暂停，user 在扩展里暂停。
   pausedReason?:PauseReason;autoResume?:boolean;resumeAt?:number;
   // Agent 操作时在页面上画它的光标；没设过算开着。

@@ -129,6 +129,12 @@ export class Broker {
       if(controller?.profileId===profileId&&controller.socket===this.profiles.get(profileId)?.socket)this.controllers.delete(String(params.commandId));
       return; // 协调生命周期不写入用户事件历史。
     }
+    // 同一个浏览器连着几个服务，在另一个服务那边改了名称。
+    if (method === 'bridge.renamed') {
+      const info = this.profiles.get(profileId)?.info, label = typeof params.label === 'string' ? params.label.trim().slice(0, 100) : '';
+      if (info && label) { info.label = label; this.onRenamed?.(info); }
+      return;
+    }
     if(method==='group.released'){this.onGroupReleased?.(profileId,String(params.owner),(params.tabIds as number[])||[]);return;}
     if (tabId !== undefined) {
       const key = `${profileId}:${tabId}`, connection = this.profiles.get(profileId);
@@ -155,6 +161,7 @@ export class Broker {
   }
 
   onGroupReleased?: (profileId: string, owner: string, tabIds: number[]) => void;
+  onRenamed?: (info: ProfileInfo) => void;
   subscribeEvents(listener: (event: BrowserEvent) => void): () => void {
     this.eventListeners.add(listener);
     return () => { this.eventListeners.delete(listener); };

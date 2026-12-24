@@ -35,7 +35,7 @@ ChatGPT、Claude、WorkBuddy 自带的插件也能用你的登录状态，但只
 
 **服务器上的 Agent，直接操作你电脑上的 Chrome**
 
-无头服务器不用装浏览器、不用登录。Agent 在服务器上跑，点的是你桌面 Chrome 里已登录的网页。多台电脑的 Chrome 都能接进来，按名字调用。
+无头服务器不用装浏览器、不用登录。Agent 在服务器上跑，点的是你桌面 Chrome 里已登录的网页。多台电脑的 Chrome 都能接进来，按名字调用；一个 Chrome 也能同时给几台电脑上的 Agent 用。
 
 </td>
 </tr>
@@ -107,6 +107,12 @@ saltedfish install
 
 Agent 要和服务装在同一台电脑上。内网用的是不加密的 HTTP，跨公网要配证书，见 [安装与运维](docs/npm.md)。
 
+### 几台电脑的 Agent 同时用一个 Chrome
+
+每台电脑各装一份 SaltedFish。扩展已经连着一台时，再连另一台：点扩展图标，在“别的电脑”里点“再连一台”，粘贴那台管理页生成的配对码。
+
+几边同时用，各开各的标签页；正由一边操作的标签页，另一边能读不能改。细节见 [安装与运维](docs/npm.md#几台电脑的-agent-同时用一个-chrome)。
+
 ### 常用命令
 
 ```sh
@@ -141,7 +147,7 @@ flowchart LR
   class svc core
 ```
 
-Agent 连服务的 MCP 入口，扩展主动连服务，服务负责授权、排队、记录和恢复。Windows 和 macOS 默认只监听本机；Linux 默认监听内网 IP，别的电脑上的 Chrome 可以连过来。Agent 的 `/mcp` 只接受服务所在电脑上的连接。
+Agent 连服务的 MCP 入口，扩展主动连服务，服务负责授权、排队、记录和恢复。Windows 和 macOS 默认只监听本机；Linux 默认监听内网 IP，别的电脑上的 Chrome 可以连过来。一个扩展可以同时连几台电脑上的服务。Agent 的 `/mcp` 只接受服务所在电脑上的连接。
 
 ## 交给 Agent
 

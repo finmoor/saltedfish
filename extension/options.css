@@ -80,6 +80,30 @@ a[aria-disabled=true] { opacity: .55; cursor: default; }
 .identity { font: 12.5px/1.6 var(--mono); color: var(--muted); overflow-wrap: anywhere; margin-top: 12px; }
 .management-note { display: none; }
 
+/* 别的电脑：同时连着的其他服务 */
+.more-services-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.more-services-head button { flex: none; padding: 7px 12px; }
+#service-add[aria-expanded=true] { background: var(--block); }
+.more-services > .hint { margin-top: 2px; }
+#service-list { display: grid; gap: 8px; margin-top: 12px; }
+#service-list:empty { display: none; }
+.service-row { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 10px 12px; padding: 11px 14px; border: 1px solid var(--line); border-radius: 12px; }
+.service-about { min-width: 0; flex: 1 1 180px; }
+.service-about strong { font-size: 14px; overflow-wrap: anywhere; }
+.service-state { margin-left: 8px; font-size: 13px; color: var(--muted); white-space: nowrap; }
+.service-state::before { content: ""; display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: #aab0b8; margin-right: 6px; }
+.service-row[data-state=connected] .service-state { color: var(--blue); }
+.service-row[data-state=connected] .service-state::before { background: var(--blue); }
+.service-row[data-state=error] .service-state { color: var(--red); }
+.service-row[data-state=error] .service-state::before { background: var(--red); }
+.service-about .service-url { margin-top: 2px; font-size: 12.5px; color: var(--muted); }
+.service-about .hint { margin-top: 4px; overflow-wrap: anywhere; }
+.service-row-actions { display: flex; flex: none; gap: 8px; }
+.service-row-actions button { padding: 6px 11px; }
+.service-row-actions button[data-confirm=true] { border-color: var(--red); color: var(--red); }
+#service-form { max-width: 520px; }
+#service-form button { margin-top: 10px; }
+
 /* 有新版本 */
 .update-strip { margin: 14px var(--pad) 0; padding: 12px 14px; border-radius: 12px; background: var(--blue-tint); display: flex; justify-content: space-between; align-items: center; gap: 12px; flex-wrap: wrap; }
 .update-actions { display: flex; flex: none; gap: 8px; }

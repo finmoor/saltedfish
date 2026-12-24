@@ -134,6 +134,15 @@ test('标签组', async t => {
     b.end(); await until(async () => !(await groups()).length, '解散'); await plain('chrome_close_tab', { tabId: held.tabId });
   });
 
+  await t.test('用户正看着一个会话的标签页时，另一个会话在后台点开的新标签页只归打开它的', async () => {
+    const a = session(), b = session(), watched = await open(a.call, 'watched'), background = await open(b.call, 'background');
+    wrote(await b.call('chrome_wait', { tabId: background.tabId, selector: '#link', timeoutMs: 20000 })); await chrome('await chrome.tabs.update(values[0],{active:true})', watched.tabId);
+    const clicked = await b.call('chrome_action', { tabId: background.tabId, action: 'click', selector: '#link' }); wrote(clicked); const linked = (clicked.data as any).openedTabs[0].tabId as number;
+    await until(async () => (await tab(linked)).groupId === background.group!.groupId, '进打开它的会话的组');
+    refused(await a.call('chrome_evaluate', { tabId: linked, expression: '1' }), 'TAB_OUTSIDE_GROUP'); refused(await a.call('chrome_claim_tab', { tabId: linked }), 'TAB_CLAIMED'); wrote(await b.call('chrome_evaluate', { tabId: linked, expression: '1' }));
+    a.end(); b.end(); await until(async () => !(await groups()).length, '解散'); for (const tabId of [linked, watched.tabId, background.tabId]) await plain('chrome_close_tab', { tabId });
+  });
+
   await t.test('用户拖走算收回：占用解除，不能写也不能再接管，拖回来恢复', async () => {
     const s = session(), own = await open(s.call, 'own'), user = await open(plain, 'user');
     wrote(await s.call('chrome_claim_tab', { tabId: user.tabId })); assert.equal(f.service.broker.leaseSnapshot().length, 1);

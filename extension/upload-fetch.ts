@@ -30,7 +30,6 @@ const interrupted = (error: string | undefined) => {
 };
 
 export class UploadFetch {
-  private base = '';
   // 两次上传可能同时进行：改记录排队做，免得读改写互相覆盖。
   private queue: Promise<unknown> = Promise.resolve();
   private queued<T>(task: () => Promise<T>): Promise<T> { const next = this.queue.then(task); this.queue = next.catch(() => {}); return next; }
@@ -38,17 +37,17 @@ export class UploadFetch {
     return this.queued(async () => { const { list, value } = change(await this.store.get()); await this.store.set(list); return value; });
   }
   constructor(private api: DownloadApi, private store: StagedStore, private now = Date.now, private sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms))) {}
-  setServiceAddress(address: string) { this.base = address; }
   // 只有暂存下载的地址带这一段：chrome_downloads 和等下载都不报它们。
   static isOwn(url: unknown) { return typeof url === 'string' && url.includes(UPLOAD_FETCH_MARK); }
 
   // 用在哪个标签页叫 forTabId 不叫 tabId：下载不占着标签页（TAB_BUSY）、不走弹窗队列。
-  async fetch(args: JsonObject, deadline: number): Promise<{ path: string; prompted?: true }> {
+  // base 是派来这条命令的服务地址：浏览器可能同时连着几个服务，文件要从发命令的那个拉。
+  async fetch(args: JsonObject, deadline: number, base: string): Promise<{ path: string; prompted?: true }> {
     const path = args.path, filename = args.filename, size = args.size, tabId = typeof args.forTabId === 'number' ? args.forTabId : undefined;
     if (typeof path !== 'string' || !TOKEN_PATH.test(path) || typeof filename !== 'string' || !Number.isSafeInteger(size) || Number(size) < 0) throw new BrowserError('BROWSER_UPLOAD_INVALID', '下载暂存的参数无效。', NOT_DISPATCHED);
     if (!validName(filename)) throw new BrowserError('BROWSER_UPLOAD_INVALID', `文件名“${filename.slice(0, 80)}”在浏览器那台电脑上存不了（含 \\ / : * ? " < > |、控制字符，结尾是点或空格，或超过 200 字）。改个名再上传，未设置网页文件。`, NOT_DISPATCHED);
-    if (!this.base) throw new BrowserError('BROWSER_UPLOAD_INVALID', '还不知道服务地址，未下载。', NOT_DISPATCHED);
-    const url = new URL(path, this.base).href;
+    if (!base) throw new BrowserError('BROWSER_UPLOAD_INVALID', '还不知道服务地址，未下载。', NOT_DISPATCHED);
+    const url = new URL(path, base).href;
     // 找已有的和新建放在一个排队步骤里：同时来的两次调用不会各下一份，也不会挑到同一个编号。
     // 同一个地址上次没下完（调用超时）就接着等那次下载；中断了、文件被删了才重下。
     const entry = await this.queued(async () => {

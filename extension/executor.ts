@@ -70,12 +70,24 @@ const pageChanges = new PageChanges({evaluate:evaluateInternal,sleep:ms=>sleep(m
   const tab=await chrome.tabs.get(tabId),origins=guardOrigins(frame);
   return origins&&(isProtectedUrl(tab.url,origins)||isProtectedUrl(tab.pendingUrl,origins))?{status:tab.status}:tab;
 }});
-let controlEpoch = 0;
+// 取消标记按服务分开：一个浏览器可以同时连几个服务（几台电脑），断开其中一个只停它派来的命令，别的服务正在做的不受影响。
+// 命令记下开始时的代际，断开或暂停就换代；命令在每个派发点前核对。
+export interface Epoch { readonly source: string; readonly at: number }
+let globalEpoch = 0;
+const sourceEpochs = new Map<string, number>();
+const epochAt = (source: string) => globalEpoch + (sourceEpochs.get(source) ?? 0);
+const stale = (epoch: Epoch) => epoch.at !== epochAt(epoch.source);
+/** 收到命令就取，要在第一个 await 之前：派发前的核对期间连接断了、用户暂停了，这条命令跟着作废。source 是派来命令的服务地址，取消和上传暂存按它分，文件也从这个地址拉（upload-fetch.ts）。 */
+export const beginCommand = (source: string): Epoch => ({ source, at: epochAt(source) });
 // 只有页面类目标（跨进程 iframe 等）有 Page 域和 frame 树，才登记为子会话；dedicated worker 等没有 Page 域，登记后 framePoint 遍历子会话会抛出未分类的原始错误。
 // 缺少 targetInfo.type 时按旧行为接纳（真实 Chrome 总会给出）；framePoint 对单个会话的失败另有防御。
 const PAGE_TARGET_TYPES = new Set(['page', 'iframe']);
 const isPageTarget = (info: unknown) => { const type = (info as JsonObject | undefined)?.type; return typeof type !== 'string' || PAGE_TARGET_TYPES.has(type); };
-export function cancelOperations() { controlEpoch++;browserUploads.clear(); }
+/** 不带 source 停掉全部（暂停、用户取消调试），带了只停这个服务的。 */
+export function cancelOperations(source?: string) {
+  if (source === undefined) globalEpoch++; else sourceEpochs.set(source, (sourceEpochs.get(source) ?? 0) + 1);
+  browserUploads.clear(source);
+}
 // 后台按扩展设置打开；默认关着，设置读到之前不画。
 export function setCursorShown(on: boolean) { cursor.setEnabled(on); }
 // 像真人一样操作（扩展设置，默认开）：鼠标沿轨迹移过去、落点偏离中心、按住几十毫秒、短文本逐键打。关掉时只剩按下的 pressure，节奏和以前一样。
@@ -127,8 +139,6 @@ export const hasActiveOperations = () => active.size > 0;
 // 不经页面脚本读取内容的操作，事后核对期间没有访问过管理页，否则丢弃结果。
 let adminPageOrigins: string[] = [];
 export function setAdminOrigins(origins: string[]) { adminPageOrigins = origins; }
-// 上传的文件经下载暂存时，从这个服务地址拉（upload-fetch.ts）。
-export function setServiceAddress(address: string) { uploadFetch.setServiceAddress(address); }
 export async function sweepUploadDownloads() { await uploadFetch.sweep(new Set((await chrome.tabs.query({})).map(tab => tab.id).filter((id): id is number => id !== undefined))); }
 // 上传暂存的下载不是网页下载，不报给 chrome_downloads 和等下载。
 const ownDownloads = new Set<number>();
@@ -147,8 +157,16 @@ async function assertNotAdminPage(tabId: number, args: JsonObject) {
   if (isProtectedUrl(tab.url, origins) || isProtectedUrl(tab.pendingUrl, origins)) throw protectedPage();
 }
 
+// 后台被 Chrome 收走再起来时，上一个后台连着的调试还挂在标签页上：Chrome 按扩展记，不按后台记，再连就报“已经连着调试器”，这个标签页从此用不了。
+// 刚起来时先断开，用到再连。detach 只断得开自己的，DevTools 和别的扩展不受影响。
+let leftovers: Promise<unknown> = Promise.resolve();
+async function releaseLeftovers() {
+  const targets = await chrome.debugger.getTargets();
+  await Promise.all(targets.map(target => target.attached && target.tabId !== undefined ? detachTab(target.tabId).catch(() => { /* 不是自己连的。 */ }) : undefined));
+}
+
 export function attachEvents(callback: Emit): void {
-  emit = callback;
+  emit = callback; leftovers = releaseLeftovers().catch(() => {});
   downloadTabs = new DownloadTabs((item, tabId) => emit('downloads.created', { id: item.id, url: String(item.finalUrl || item.url || '').slice(0, 2048), filename: item.filename, mime: item.mime, startTime: item.startTime, ...(tabId !== undefined ? { tabId } : {}) }, tabId));
   chrome.downloads.onCreated.addListener(item => { if (UploadFetch.isOwn(item.url) || UploadFetch.isOwn(item.finalUrl)) { ownDownloads.add(item.id); return; } downloadTabs.created(item); });
   chrome.debugger.onDetach.addListener((source, reason) => {
@@ -220,6 +238,10 @@ export function attachEvents(callback: Emit): void {
   chrome.tabs.onUpdated.addListener((tabId, change, tab) => { if (change.url !== undefined) noteUrl(tabId, change.url); if (change.status === 'complete') emit('tabs.updated', tabInfo(tab) as JsonObject, tabId); });
 }
 
+/** 断开一个服务时，只有它用过的标签页一起断开调试；别的服务还在用的不动。 */
+export async function detachTabs(tabIds: Iterable<number>) {
+  await Promise.all([...tabIds].filter(tabId => attached.has(tabId)).map(tabId => detachTab(tabId).catch(() => { /* 已分离。 */ })));
+}
 export async function detachAll() {
   cancelOperations();
   await Promise.all([...attached].map(async tabId => { try { await detachTab(tabId); } catch { /* 已分离。 */ } }));
@@ -240,6 +262,7 @@ async function ensure(tabId: number) {
   if (attached.has(tabId)) return;
   const promise = (async () => {
     try {
+      await leftovers;
       conflicts.delete(tabId); attachedAt.set(tabId, Date.now());
       await chrome.debugger.attach({ tabId }, '1.3');
       attached.add(tabId);
@@ -427,16 +450,15 @@ async function evaluateInternal(tabId:number,expression:string,args:JsonObject,d
 }
 
 function tabInfo(tab: chrome.tabs.Tab) {
-  return { tabId: tab.id, openerTabId: tab.openerTabId, windowId: tab.windowId, title: tab.title, url: tab.url, active: tab.active, status: tab.status, groupId: tab.groupId, incognito: tab.incognito, ...(tab.discarded ? { discarded: true } : {}), ...(tab.autoDiscardable === false ? { autoDiscardable: false } : {}) };
+  return { tabId: tab.id, openerTabId: openedTabs.openerOf(tab.id!) ?? tab.openerTabId, windowId: tab.windowId, title: tab.title, url: tab.url, active: tab.active, status: tab.status, groupId: tab.groupId, incognito: tab.incognito, ...(tab.discarded ? { discarded: true } : {}), ...(tab.autoDiscardable === false ? { autoDiscardable: false } : {}) };
 }
 
-export async function execute(operation: string, args: JsonObject, deadline: number, commandId: string = crypto.randomUUID()): Promise<unknown> {
+export async function execute(operation: string, args: JsonObject, deadline: number, commandId: string = crypto.randomUUID(), epoch: Epoch = beginCommand('')): Promise<unknown> {
   const tabId = typeof args.tabId === 'number' ? args.tabId : undefined;
-  // 代际必须在第一次 await 之前取：等待管理页核对期间若发生取消，旧命令不能拿到新代际继续执行。
-  const epoch = controlEpoch;
+  if (stale(epoch)) throw new BrowserError('CANCELLED', '连接或授权状态已变化，命令未派发。', NOT_DISPATCHED);
   if (tabId !== undefined && operation !== 'tabs.detach' && guardOrigins(args)) {
     await assertNotAdminPage(tabId, args);
-    if (epoch !== controlEpoch) throw new BrowserError('CANCELLED', '连接或授权状态已变化，命令未派发。', NOT_DISPATCHED);
+    if (stale(epoch)) throw new BrowserError('CANCELLED', '连接或授权状态已变化，命令未派发。', NOT_DISPATCHED);
   }
   if (tabId !== undefined && operation === 'page.dialog') {
     // 触发弹窗的动作当时读不到结果，答完再读：页面随后的跳转和提示都在这时才出现。
@@ -477,7 +499,7 @@ export async function execute(operation: string, args: JsonObject, deadline: num
   // chrome_action 的 beforeUnload:"accept"：动作期间和结束后一小段时间里，这个标签页的下一个“确定离开吗”直接答离开（dialogs.allowLeave）。
   const leave = operation === 'page.action' && args.beforeUnload === 'accept', started = Date.now();
   if (leave) dialogs.allowLeave(tabId, Number.POSITIVE_INFINITY);
-  return dialogs.run(tabId, commandId, deadline, () => epoch === controlEpoch, bounded, async interrupted => {
+  return dialogs.run(tabId, commandId, deadline, () => !stale(epoch), bounded, async interrupted => {
     try { if (interrupted && attached.has(tabId)) await send(tabId, 'Emulation.setFocusEmulationEnabled', { enabled: false }).then(() => focusEmulated.delete(tabId), () => {}); }
     finally { if (leave) dialogs.narrowLeave(tabId, LEAVE_GRACE_MS); active.delete(tabId); emit('bridge.commandFinished', {commandId}, tabId); }
   }).then(async result => {
@@ -535,7 +557,7 @@ async function observed(tabId: number, operation: string, args: JsonObject, dead
 
 // 读取页面内容但不经页面脚本（因而没有页内前缀保护）的操作：事后核对期间没有访问过管理页，否则丢弃结果。
 const contentReads = new Set(['page.screenshot', 'page.snapshot', 'network.body', 'contexts.list']);
-async function dispatch(operation: string, args: JsonObject, deadline: number, epoch: number): Promise<unknown> {
+async function dispatch(operation: string, args: JsonObject, deadline: number, epoch: Epoch): Promise<unknown> {
   const origins = guardOrigins(args), guardedTab = args.tabId;
   if (!origins || typeof guardedTab !== 'number' || operation === 'tabs.detach') return dispatchOperation(operation, args, deadline, epoch);
   await assertNotAdminPage(guardedTab, args);
@@ -552,20 +574,20 @@ async function dispatch(operation: string, args: JsonObject, deadline: number, e
   return result;
 }
 
-async function dispatchOperation(operation: string, args: JsonObject, deadline: number, epoch: number): Promise<unknown> {
+async function dispatchOperation(operation: string, args: JsonObject, deadline: number, epoch: Epoch): Promise<unknown> {
   if (typeof args.tabId === 'number') dialogs.assert(args.tabId);
   // 每个操作（含批次里的每一步）开始时的拒绝：这一步还没有派发。批次里此前已完成的步骤保留在结果里，不受影响。
-  if (epoch !== controlEpoch) throw new BrowserError('CANCELLED', '连接或授权状态已变化，后续操作已停止。已发出的操作不会自动撤销。', NOT_DISPATCHED);
+  if (stale(epoch)) throw new BrowserError('CANCELLED', '连接或授权状态已变化，后续操作已停止。已发出的操作不会自动撤销。', NOT_DISPATCHED);
   if (Date.now() > deadline) throw new BrowserError('DEADLINE_EXCEEDED', '操作超时，后续步骤未执行。', NOT_DISPATCHED);
-  if(operation.startsWith('file.stage.'))return browserUploads.receive(operation,args);
-  if(operation==='file.fetch')return uploadFetch.fetch(args,deadline);
+  if(operation.startsWith('file.stage.'))return browserUploads.receive(operation,args,epoch.source);
+  if(operation==='file.fetch')return uploadFetch.fetch(args,deadline,epoch.source);
   if (operation === 'tabs.list') { const tabs = (await chrome.tabs.query(args.windowId ? { windowId: Number(args.windowId) } : {})).map(tabInfo); return args.hideProtected ? hideAdminTabs(tabs, protectedOrigins()) : tabs; }
   if (operation === 'tabs.wait') {
     await chrome.tabs.get(Number(args.openerTabId));
     while (Date.now() < deadline) {
-      if (epoch !== controlEpoch) throw new BrowserError('CANCELLED', '新标签页等待已取消。');
-      // openerTabId 之外也按 Page.windowOpen 配对认：从后台标签页打开的新标签页，Chrome 把 opener 填成了用户当时的当前标签页。
-      const tabs = (await chrome.tabs.query({})).filter(tab => (tab.openerTabId === args.openerTabId || openedTabs.openerOf(tab.id!) === args.openerTabId) && !(args.excludeTabIds as number[]).includes(tab.id!) && (!args.urlContains || (tab.url || tab.pendingUrl || '').includes(String(args.urlContains))));
+      if (stale(epoch)) throw new BrowserError('CANCELLED', '新标签页等待已取消。');
+      // 先按 Page.windowOpen 配对认，配不上才看 openerTabId：从后台标签页打开的新标签页，Chrome 把 opener 填成了用户当时的当前标签页。
+      const tabs = (await chrome.tabs.query({})).filter(tab => (openedTabs.openerOf(tab.id!) ?? tab.openerTabId) === args.openerTabId && !(args.excludeTabIds as number[]).includes(tab.id!) && (!args.urlContains || (tab.url || tab.pendingUrl || '').includes(String(args.urlContains))));
       if (tabs.length > 1) throw new BrowserError('AMBIGUOUS_TAB', '出现多个符合条件的新标签页，请指定更精确的 URL 条件。');
       if (tabs[0]?.status === 'complete') return tabInfo(tabs[0]);
       // 到期了新标签页已经出来、只是还没加载完（页面重、服务端慢）：先把它交出去，别让调用方以为没开出来又去点一次；要等加载完用 chrome_wait。
@@ -653,7 +675,7 @@ async function dispatchOperation(operation: string, args: JsonObject, deadline: 
   if (operation === 'tabs.detach') { if (attached.has(tabId)) await detachTab(tabId); return { detached: true }; }
   await ensure(tabId);
   dialogs.assert(tabId);
-  if (epoch !== controlEpoch) throw new BrowserError('CANCELLED', '控制已暂停。', NOT_DISPATCHED);
+  if (stale(epoch)) throw new BrowserError('CANCELLED', '控制已暂停。', NOT_DISPATCHED);
   const sessionId = args.sessionId as string | undefined;
   if (operation === 'contexts.list') return { contexts: [...(contexts.get(tabId)?.values() || [])].filter(c=>c.name!==WORLD_NAME), frameTree: await send(tabId, 'Page.getFrameTree') };
   if (operation === 'page.inspect') return evaluateInternal(tabId, inspectExpression(args), args, deadline);
@@ -693,7 +715,7 @@ async function dispatchOperation(operation: string, args: JsonObject, deadline: 
       send:(method,params)=>send(tabId,method,params),tab:async()=>tabInfo(await chrome.tabs.get(tabId)),mark:()=>touched(tabId),
       // 后退、前进、重新加载的目标来自历史记录，非管理员同样不能落到 file: 页面上。
       validateUrl:url=>{const origins=guardOrigins(args);if(origins&&isProtectedUrl(url,origins))throw protectedPage();if(origins&&isLocalFileUrl(url))throw new BrowserError('FILE_URL_NOT_ALLOWED',LOCAL_FILE_URL_MESSAGE,NOT_DISPATCHED);},
-      assertActive:()=>{dialogs.assert(tabId);if(epoch!==controlEpoch)throw new BrowserError('CANCELLED','导航等待已取消；导航本身可能已生效。');},
+      assertActive:()=>{dialogs.assert(tabId);if(stale(epoch))throw new BrowserError('CANCELLED','导航等待已取消；导航本身可能已生效。');},
       subscribe:listener=>{
         const event:Parameters<typeof chrome.debugger.onEvent.addListener>[0]=(source,method,params)=>{if(source.tabId===tabId&&!source.sessionId)listener(method,(params||{}) as JsonObject);};
         const detached=(source:chrome.debugger.Debuggee)=>{if(source.tabId===tabId)listener('connection.closed',{});};
@@ -744,7 +766,7 @@ async function dispatchOperation(operation: string, args: JsonObject, deadline: 
     let matchedSince:number|undefined,sideEffects=false;const readOnlyMemo={};
     const condition=async(expression:string)=>{if(args.readOnly===true)return evaluateReadOnly(tabId,expression,args,deadline,readOnlyMemo);touched(tabId);if(!sideEffects){const checked=await evaluateChecked(tabId,expression,args,deadline);if(checked)return checked.value;sideEffects=true;}return evaluate(tabId,expression,args,deadline,{userGesture:true});};
     while (Date.now() < deadline) {
-      if (epoch !== controlEpoch) throw new BrowserError('CANCELLED', '等待已取消。');
+      if (stale(epoch)) throw new BrowserError('CANCELLED', '等待已取消。');
       try {
         const expression = args.expression ? String(args.expression) : conditionExpression(args);
         const value = args.expression ? await condition(expression) : await evaluateInternal(tabId, expression, args, deadline);
@@ -818,7 +840,7 @@ async function dispatchOperation(operation: string, args: JsonObject, deadline: 
 
 // 后置条件：动作做完后在页面上等条件成立，批次的每一步和单个 chrome_action 共用。满足时带上标签页现在的网址和标题，提交后跳到哪了不用再等一次；
 // 管理页不带。条件自带 frame 时按它的，否则沿用动作的 frame。
-async function postconditionCheck(tabId: number, stepArgs: JsonObject, condition: JsonObject, args: JsonObject, deadline: number, epoch: number): Promise<JsonObject> {
+async function postconditionCheck(tabId: number, stepArgs: JsonObject, condition: JsonObject, args: JsonObject, deadline: number, epoch: Epoch): Promise<JsonObject> {
   const frame = condition.contextId !== undefined || condition.sessionId !== undefined ? {} : { contextId: stepArgs.contextId, sessionId: stepArgs.sessionId };
   await dispatch('page.wait', { ...frame, ...condition, tabId, ...carryGuard(args) }, Math.min(deadline, Date.now() + Number(condition.timeoutMs || 10000)), epoch);
   const tab = await chrome.tabs.get(tabId).catch(() => undefined), url = tab?.url || tab?.pendingUrl, origins = guardOrigins(args);
@@ -967,12 +989,12 @@ const WATCH_FILES = `function(){
 }`;
 
 // 把文件设进已经确定的那个文件框（args.ref），读回文件名和大小。
-async function setUploadFiles(tabId:number,args:JsonObject,prepared:{input?:JsonObject},deadline:number,epoch:number){
+async function setUploadFiles(tabId:number,args:JsonObject,prepared:{input?:JsonObject},deadline:number,epoch:Epoch){
   const sessionId=args.sessionId as string|undefined;
   const remote = await evaluateInternal(tabId, elementExpression(args, 'return element;'), args, deadline, false) as JsonObject;
   if (!remote.objectId) throw new BrowserError('ELEMENT_NOT_FOUND', '未找到文件输入框。');
-  try { dialogs.assert(tabId); if(epoch!==controlEpoch||Date.now()>deadline)throw new BrowserError('CANCELLED','控制已失效，未写入文件输入框。',NOT_DISPATCHED);
-    if(args.fileIds){const result=await uploadContent(args.fileIds,String(remote.objectId),(method,params)=>send(tabId,method,params,sessionId),async()=>{dialogs.assert(tabId);if(epoch!==controlEpoch||Date.now()>deadline)throw new BrowserError('CANCELLED','控制已失效，未设置网页文件。',NOT_DISPATCHED);await assertNotAdminPage(tabId,args);});return prepared.input&&result&&typeof result==='object'?{...result as JsonObject,input:prepared.input}:result;}
+  try { dialogs.assert(tabId); if(stale(epoch)||Date.now()>deadline)throw new BrowserError('CANCELLED','控制已失效，未写入文件输入框。',NOT_DISPATCHED);
+    if(args.fileIds){const result=await uploadContent(args.fileIds,String(remote.objectId),(method,params)=>send(tabId,method,params,sessionId),async()=>{dialogs.assert(tabId);if(stale(epoch)||Date.now()>deadline)throw new BrowserError('CANCELLED','控制已失效，未设置网页文件。',NOT_DISPATCHED);await assertNotAdminPage(tabId,args);});return prepared.input&&result&&typeof result==='object'?{...result as JsonObject,input:prepared.input}:result;}
     const watched=(await send(tabId,'Runtime.callFunctionOn',{objectId:remote.objectId,functionDeclaration:WATCH_FILES,returnByValue:false},sessionId).catch(()=>undefined) as JsonObject|undefined)?.result as JsonObject|undefined;
     await send(tabId, 'DOM.setFileInputFiles', { files: args.paths, objectId: remote.objectId }, sessionId);
     // 本机路径由 Chrome 自己读：读回文件名和大小，对不上说明路径不在这台电脑或文件被换过，页面可能已经开始处理，按结果不明报告。
@@ -990,7 +1012,7 @@ const CHOOSER_WAIT_MS=2000;
 // 上传区里有几个文件框、分不出用哪个（例如 Semi Design 的 Upload 自带主框和替换框）：像用户一样点一下目标，看页面自己打开哪个文件框的选择框。
 // 开着 CDP 的选择框拦截时 Chrome 不弹系统选择框，Page.fileChooserOpened 带着那个文件框的 backendNodeId；拦截只在这次点击前后开着。
 // 点击走普通点击的整条路（可见、遮挡、拟人轨迹、后台标签页焦点模拟、同窗口排队）。没打开选择框就报出候选，不猜；点击已经发出，所以是“已派发”。
-async function uploadByChooser(tabId:number,args:JsonObject,found:ChooserTarget,count:number,deadline:number,epoch:number):Promise<{ref:string;input:JsonObject}>{
+async function uploadByChooser(tabId:number,args:JsonObject,found:ChooserTarget,count:number,deadline:number,epoch:Epoch):Promise<{ref:string;input:JsonObject}>{
   const sessionId=args.sessionId as string|undefined;
   let opened:JsonObject|undefined,notify=()=>{};
   const listener:Parameters<typeof chrome.debugger.onEvent.addListener>[0]=(source,method,params)=>{if(source.tabId===tabId&&(source.sessionId||undefined)===sessionId&&method==='Page.fileChooserOpened'&&!opened){opened=(params||{}) as JsonObject;notify();}};
@@ -1013,7 +1035,7 @@ async function uploadByChooser(tabId:number,args:JsonObject,found:ChooserTarget,
   const after={phase:'execution' as const,outcome:'dispatched' as const,detail:{candidates:found.candidates,total:found.total,click:{x:clicked.x,y:clicked.y,...(hit?{hit}:{})}}};
   if(!opened)throw new BrowserError('FILE_CHOOSER_NOT_OPENED',`点了目标${where}，页面没有打开文件选择框，没有上传。目标附近有 ${found.total} 个文件框：${found.text}。这次点击可能有别的效果，先看页面，再用其中一个 ref 上传；不要重复点击。`,after);
   if(typeof opened.backendNodeId!=='number')throw new BrowserError('FILE_CHOOSER_UNSUPPORTED',`点了目标${where}，页面打开的选择框不来自 input[type=file]（可能是 showOpenFilePicker），没法设文件，没有上传。先看页面，再用候选的 ref 上传：${found.text}。`,after);
-  if(epoch!==controlEpoch||Date.now()>deadline)throw new BrowserError('CANCELLED','已经点了上传区，控制已失效，没有写入文件。先看页面。',after);
+  if(stale(epoch)||Date.now()>deadline)throw new BrowserError('CANCELLED','已经点了上传区，控制已失效，没有写入文件。先看页面。',after);
   let objectId:string|undefined;
   try{
     const resolved=await send(tabId,'DOM.resolveNode',{backendNodeId:opened.backendNodeId,executionContextId:await isolated.get(tabId,args,deadline)},sessionId);
@@ -1078,7 +1100,7 @@ async function useViewport<T>(tabId: number, windowId: number, deadline: number,
 
 // 鼠标移上去以后目标挪了位置：最多跟过去三次，前后最多等 1.5 秒。
 const HOVER_FOLLOWS = 3, HOVER_SETTLE_MS = 1500;
-async function action(tabId: number, args: JsonObject, deadline: number, epoch: number): Promise<unknown> {
+async function action(tabId: number, args: JsonObject, deadline: number, epoch: Epoch): Promise<unknown> {
   let dispatched=false;
   try{return await actionInput(tabId,args,deadline,epoch,()=>{touched(tabId);dialogs.arm(tabId);dispatched=true;});}
   // 派发之后的失败一律按结果不明；choose 自己标了 dispatched 的（只点开了下拉，或点完选项核对没通过）保留。
@@ -1099,7 +1121,7 @@ async function assertStillPressed(tabId: number, args: JsonObject, point: { lx?:
   throw dispatched('ELEMENT_MOVED', what);
 }
 
-async function prepareTarget(tabId:number,args:JsonObject,deadline:number,epoch:number){
+async function prepareTarget(tabId:number,args:JsonObject,deadline:number,epoch:Epoch){
   let id:unknown;
   const pointer=['click','doubleClick','drag','setChecked','hover','scroll'].includes(String(args.action));let previous:Awaited<ReturnType<typeof elementPoint>>|undefined,last='ELEMENT_NOT_FOUND',lastInfo:ReturnType<typeof errorInfo>|undefined,scrolled:{x:number;y:number}|undefined;
   const retryable=new Set(['ELEMENT_NOT_FOUND','ELEMENT_NOT_VISIBLE','ELEMENT_DISABLED','NOT_EDITABLE','ELEMENT_OBSCURED','ELEMENT_UNSTABLE','OPTION_NOT_FOUND','OPTION_DISABLED']);
@@ -1124,7 +1146,7 @@ async function prepareTarget(tabId:number,args:JsonObject,deadline:number,epoch:
     throw new BrowserError('ELEMENT_OBSCURED',`目标被 ${String(found.selector)}${found.name?`「${String(found.name)}」`:''} 挡住，${Math.round((Date.now()-cover.since)/1000)} 秒没变化，像是要先处理的弹层，没有点击。它里面能点的：${list}。先点该点的那个，再重做这一步。`,{phase:'precondition',outcome:'not_dispatched',detail:info.detail});
   };
   while(Date.now()<deadline){
-    dialogs.assert(tabId);if(epoch!==controlEpoch)throw new BrowserError('CANCELLED','等待期间控制已取消，目标输入未派发。',{phase:'precondition',outcome:'not_dispatched'});
+    dialogs.assert(tabId);if(stale(epoch))throw new BrowserError('CANCELLED','等待期间控制已取消，目标输入未派发。',{phase:'precondition',outcome:'not_dispatched'});
     try{
       const currentDocument=await evaluateInternal(tabId,documentExpression(),args,deadline);
       if(id===undefined)id=currentDocument;else if(currentDocument!==id)throw new BrowserError('DOCUMENT_CHANGED','等待期间页面已导航，目标输入未派发；重新读取。',{phase:'precondition',outcome:'not_dispatched'});
@@ -1154,10 +1176,10 @@ async function prepareTarget(tabId:number,args:JsonObject,deadline:number,epoch:
   throw new BrowserError('ACTIONABILITY_TIMEOUT',`目标未在时间内就绪（${last}${why}），目标输入未派发。`,{phase:'precondition',outcome:'not_dispatched',...(lastInfo?.code===last&&lastInfo.detail?{detail:{code:last,...lastInfo.detail}}:{})});
 }
 
-async function actionInput(tabId: number, args: JsonObject, deadline: number, epoch: number,markDispatched:()=>void): Promise<unknown> {
+async function actionInput(tabId: number, args: JsonObject, deadline: number, epoch: Epoch,markDispatched:()=>void): Promise<unknown> {
   const sessionId = args.sessionId as string | undefined;
   let inputStarted=false;const mark=markDispatched;markDispatched=()=>{inputStarted=true;mark();};
-  const assertActive = () => { dialogs.assert(tabId);if(epoch!==controlEpoch||Date.now()>deadline)throw new BrowserError('CANCELLED','本次输入已取消或过期，后续输入未派发。',{phase:inputStarted?'execution':'precondition',outcome:inputStarted?'unknown':'not_dispatched'}); };
+  const assertActive = () => { dialogs.assert(tabId);if(stale(epoch)||Date.now()>deadline)throw new BrowserError('CANCELLED','本次输入已取消或过期，后续输入未派发。',{phase:inputStarted?'execution':'precondition',outcome:inputStarted?'unknown':'not_dispatched'}); };
   const located=!!(args.selector||args.ref||args.locator);
   // 这一次动作是否像真人一样操作（开关中途变了也按开始时的）。鼠标类动作的落点偏离中心，比例这里定下，整个动作（含各次核对）都用它。
   const human=humanInput;
@@ -1392,7 +1414,7 @@ async function actionInput(tabId: number, args: JsonObject, deadline: number, ep
 // 选下拉项：点开触发器，等选项出现，点它，再读回触发器上显示的值。Semi、Antd 这类自定义下拉的选项常在页面末尾的弹层里，不在触发器里面。
 // 只点开了下拉（选项没出现、有好几个同名的），或点完选项读回对不上，都是 dispatched：动作做完了，标签页照常可写，再选一次同一项没有副作用。
 const OPTION_WAIT_MS = 10000, CHOICE_READBACK_MS = 1500;
-async function choose(tabId: number, args: JsonObject, deadline: number, epoch: number, markDispatched: () => void, assertActive: () => void) {
+async function choose(tabId: number, args: JsonObject, deadline: number, epoch: Epoch, markDispatched: () => void, assertActive: () => void) {
   const option = String(args.option), frame: JsonObject = { contextId: args.contextId, sessionId: args.sessionId, ...carryGuard(args) };
   const page = (body: string) => evaluateInternal(tabId, `(()=>{${body}})()`, frame, deadline);
   const trigger: JsonObject = { ...args, action: 'click', option: undefined };

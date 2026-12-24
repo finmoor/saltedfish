@@ -34,6 +34,7 @@ npm run test:ui
 
 - 所有目标必须使用 `profileId + tabId`；不能选第一个配置或当前活动窗口作为隐式后备。扩展 UUID 表示 Chrome 配置，不是网站账号认证。
 - 服务端将一次任务绑定到同一连接代际。断线后不继续向重连的连接发送任务尾部。
+- 一个扩展可以同时连几个服务（每台电脑一个）。服务之间不通信，跨服务的归属只在扩展里裁决（`tab-groups.ts` 的 `claimWrite`）。新增会改页面的命令要加进 `background.ts` 的写命令判断；新增事件要定好发给所有服务，还是只发给用过这个标签页的。
 - 写操作发送前写 SQLite；崩溃、超时、断线产生的未知结果必须保留保护。先核对实际页面，再显式恢复，绝不自动重放提交、付款等业务动作。
 - 标签页租约、标签页互斥和同窗口视觉队列分别保护不同竞态，不可随意删掉。不同窗口允许并行。
 - Windows 后台输入需要焦点模拟；最小化窗口里截图会挂住。视觉操作不切换窗口的当前标签页（用户可能正在同一窗口里用别的标签页），后台标签页靠焦点模拟出帧、收输入；只有最小化窗口临时恢复，结束后还原。用户主动停止调试后保持暂停；刚连上就来的 `canceled_by_user` 是同名不同 ID 的另一份扩展抢了调试提示条，不暂停（`DEBUGGER_CONFLICT`）。
@@ -78,10 +79,11 @@ npm run test:ui
 | `src/remote-gateway.ts` / `remote-connector.ts` / `remote-protocol.ts` | 服务器端远程 MCP 与设备接入；本机主动 WSS 连接；协议与权限交集 |
 | `src/gateway-cli.ts` / `gateway-setup.ts` / `gateway-tls.ts` | 网关初始化/启动/接入、TLS 预检与修复 |
 | `src/shared.ts` / `config.ts` / `version.ts` | 共享类型与错误语义、配置加载、版本号 |
-| `extension/background.ts` / `options.ts` | 配置身份、连接、暂停、重连；扩展设置页 |
+| `extension/background.ts` / `options.ts` | 配置身份、同时连几个服务、暂停、命令和事件的去向；扩展设置页 |
+| `extension/service-link.ts` | 到一个服务的连接：握手、心跳、断线重连 |
 | `extension/executor.ts` / `window-lock.ts` | Chrome/CDP 执行、窗口视觉队列 |
 | `extension/page-runtime.ts` / `page-functions.ts` / `isolated-runtime.ts` | 注入隔离世界的页面逻辑、调用表达式、隔离上下文缓存 |
-| `extension/tab-groups.ts` | 标签组：建组、放回原位、解散，记录每个组属于哪个会话 |
+| `extension/tab-groups.ts` | 标签组：建组、放回原位、解散，记录每个组属于哪个服务的哪个会话 |
 | `extension/agent-cursor.ts` | Agent 光标：用 CDP Overlay 画在页面上层，页面看不到，动作不等它；截图前收起 |
 | `extension/human-input.ts` | 像真人一样操作：落点、鼠标轨迹、各段停顿和按住时长、滚轮分格，只算数不发命令 |
 | `extension/page-change.ts` | 动作结果里的页面变化：动作前开始观察、动作后等到安静再读，失败只少一段信息 |

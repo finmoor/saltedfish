@@ -1,6 +1,6 @@
 # 隐私说明 / Privacy Policy
 
-最后更新 / Last updated: 2026-11-09
+最后更新 / Last updated: 2026-12-24
 
 SaltedFish 由两部分组成：你自己运行的 SaltedFish 服务（在你的电脑或你的内网机器上），和装在 Chrome 里的 SaltedFish 扩展。开发者不运营任何接收你数据的服务器。
 
@@ -8,9 +8,9 @@ SaltedFish consists of a service that you run yourself (on your computer or a ma
 
 ## 扩展处理哪些数据 / What the extension handles
 
-扩展只把数据发给你配对的那个 SaltedFish 服务，不发给开发者或任何第三方。
+扩展只把数据发给你配对的 SaltedFish 服务，不发给开发者或任何第三方。你可以配对几个服务（几台电脑）：标签页的网址、标题和下载通知每个服务都收得到，页面内容只发给来读它的那个。
 
-The extension only sends data to the SaltedFish service you paired it with. Nothing is sent to the developer or to any third party.
+The extension only sends data to the SaltedFish services you paired it with. Nothing is sent to the developer or to any third party. You can pair several services (several computers): each of them receives tab URLs, titles and download notices, while page content goes only to the service that asked for it.
 
 | 数据 | 用途 | 去向 |
 | --- | --- | --- |

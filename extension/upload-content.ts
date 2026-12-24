@@ -1,21 +1,22 @@
 import {BrowserError,NOT_DISPATCHED,type JsonObject} from '../src/shared';
 import {FILE_CHUNK_BYTES,FILE_MAX_BYTES,BROWSER_UPLOAD_BYTES} from '../src/file-limits';
-interface Upload {id:string;filename:string;size:number;received:number;chunks:Uint8Array[];state:'receiving'|'verifying'|'ready';expires:number}
+interface Upload {id:string;source:string;filename:string;size:number;received:number;chunks:Uint8Array[];state:'receiving'|'verifying'|'ready';expires:number}
 const fail=(message:string):never=>{throw new BrowserError('BROWSER_UPLOAD_INVALID',message,NOT_DISPATCHED);};
 const validId=(id:unknown):id is string=>typeof id==='string'&&id.length===36&&/^[a-f0-9-]+$/.test(id);
 export class BrowserUploads {
   private records=new Map<string,Upload>();
   constructor(private now=Date.now){}
-  clear(){this.records.clear();}
+  // source 是哪个服务传来的：断开一个服务只清它的，别的服务正在传的留着。
+  clear(source?:string){if(source===undefined)this.records.clear();else for(const[id,file]of this.records)if(file.source===source)this.records.delete(id);}
   private prune(){for(const[id,file]of this.records)if(file.expires<=this.now())this.records.delete(id);}
   private get(id:unknown){this.prune();if(!validId(id))return fail('上传标识无效。');const file=this.records.get(id);if(!file)return fail('浏览器暂存文件不存在或已到期。');return file;}
-  async receive(operation:string,args:JsonObject){
+  async receive(operation:string,args:JsonObject,source=''){
     this.prune();
     if(operation==='file.stage.begin'){
       const id=args.id,filename=args.filename,size=args.size;
       if(!validId(id)||typeof filename!=='string'||filename.length<1||filename.length>200||/[\\/:\x00-\x1f]/.test(filename)||!Number.isSafeInteger(size)||Number(size)<0||Number(size)>FILE_MAX_BYTES||this.records.has(id))return fail('上传元数据无效或重复。');
       if(this.records.size>=100||[...this.records.values()].reduce((sum,f)=>sum+f.size,Number(size))>BROWSER_UPLOAD_BYTES)throw new BrowserError('BROWSER_UPLOAD_CAPACITY','浏览器文件暂存已达上限，请等待当前上传完成。',NOT_DISPATCHED);
-      this.records.set(id,{id,filename,size:Number(size),received:0,chunks:[],state:'receiving',expires:this.now()+5*60*1000});return{created:true};
+      this.records.set(id,{id,source,filename,size:Number(size),received:0,chunks:[],state:'receiving',expires:this.now()+5*60*1000});return{created:true};
     }
     if(operation==='file.stage.drop'){if(!Array.isArray(args.ids)||args.ids.length>100||!args.ids.every(validId))return fail('清理标识无效。');for(const id of args.ids)this.records.delete(id);return{cleared:true};}
     const file=this.get(args.id);

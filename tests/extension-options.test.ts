@@ -210,3 +210,50 @@ test('连接设置在打开管理页旁边，默认收起，点一下在原地�
  toggle.click();await flush();assert.equal(panel.hidden,false);assert.equal(toggle.getAttribute('aria-expanded'),'true');
  toggle.click();await flush();assert.equal(panel.hidden,true);assert.equal(toggle.getAttribute('aria-expanded'),'false');
 });
+
+// 别的电脑：同一个浏览器再连几个服务。
+const away='http://192.168.1.20:18445',awayCode='sf-connect:'+Buffer.from(JSON.stringify({version:1,serviceUrl:away,pairingId:profile.profileId,token:'cd34'.repeat(16)})).toString('base64url');
+const link=(address:string,name:string,state:string,extra:Record<string,unknown>={})=>({address,name,primary:address===lan,status:{state,message:state==='offline'?'服务尚未连接，将自动重试。':''},canManage:false,...extra});
+const paired={settings:{...profile,serviceUrl:lan},serviceKnown:true};
+
+test('别的电脑：旧后台不报服务列表时整块不显示',async t=>{
+ const m=await mountOptions(t);assert.equal(m.$('#more-services').hidden,true);
+});
+
+test('别的电脑：列表只放主服务以外的，连不上的写明原因',async t=>{
+ const m=await mountOptions(t,undefined,{...paired,status:{state:'connected',message:'已连接服务'},services:[link(lan,'desk-pc','connected'),link(away,'lab-pc','offline')]});
+ assert.equal(m.$('#more-services').hidden,false);const rows=m.dom.doc.querySelectorAll('.service-row');assert.equal(rows.length,1);
+ assert.match(rows[0]!.textContent,/lab-pc/);assert.match(rows[0]!.textContent,/未连接/);assert.match(rows[0]!.textContent,/将自动重试/);assert.match(rows[0]!.textContent,/192\.168\.1\.20:18445/);assert.doesNotMatch(m.$('#service-list').textContent,/desk-pc/);
+});
+
+test('别的电脑：粘贴配对码只发给 service.add，原来的连接不动；连上后说明是哪台，输入清空',async t=>{
+ const m=await mountOptions(t,message=>message.type==='service.add'?{saved:true,serviceUrl:away}:undefined,{...paired,status:{state:'connected',message:'已连接服务'},services:[link(lan,'desk-pc','connected')]}),submit=async(value:string)=>{m.$('#service-code').value=value;m.$('#service-form').dispatchEvent(new FakeEvent('submit',true));await flush();};
+ assert.equal(m.$('#service-form').hidden,true);m.$('#service-add').click();await flush();assert.equal(m.$('#service-form').hidden,false);assert.equal(m.$('#service-add').getAttribute('aria-expanded'),'true');assert.equal(m.dom.doc.activeElement?.id,'service-code');
+ await submit('');assert.match(m.$('#service-result').textContent,/请先粘贴配对码/);await submit('abc');assert.match(m.$('#service-result').textContent,/配对码/);assert.equal(m.$('#service-code').value,'abc','保留输入');assert.equal(m.sent.some(message=>message.type==='service.add'),false);
+ (m.state as any).services=[link(lan,'desk-pc','connected'),link(away,'192.168.1.20:18445','connecting')];
+ await submit(awayCode);assert.deepEqual(m.sent.filter(message=>message.type==='service.add'),[{type:'service.add',connectionCode:awayCode}]);assert.equal(m.saves().length,0);
+ assert.equal(m.$('#service-code').value,'');assert.equal(m.$('#service-form').hidden,true);assert.match(m.$('#service-result').textContent,/正在连接/);
+ (m.state as any).services=[link(lan,'desk-pc','connected'),link(away,'lab-pc','connected')];await m.tick();assert.equal(m.$('#service-result').textContent,'已连接 lab-pc。');assert.equal(m.dom.doc.querySelectorAll('.service-row').length,1);
+});
+
+test('别的电脑：后台拒绝时说明原因，配对码留着；断开要点两下，管理页按那台的地址打开',async t=>{
+ const removed:any[]=[],m=await mountOptions(t,message=>message.type==='service.add'?{error:'Error: 此配对属于另一浏览器，当前浏览器身份没有改变。'}:message.type==='service.open'?{ok:true,authenticated:false,url:away+'/#overview'}:message.type==='service.remove'?(removed.push(message),{removed:true}):undefined,{...paired,status:{state:'connected',message:'已连接服务'},services:[link(lan,'desk-pc','connected'),link(away,'lab-pc','connected')]});
+ m.$('#service-code').value=awayCode;m.$('#service-form').dispatchEvent(new FakeEvent('submit',true));await flush();assert.match(m.$('#service-result').textContent,/^此配对属于另一浏览器/);assert.equal(m.$('#service-result').dataset.error,'true');assert.equal(m.$('#service-code').value,awayCode);
+ const [manage,leave]=m.$('.service-row-actions').children as any[],opened:any[]=[];m.chrome.tabs.query=async()=>[];m.chrome.tabs.create=async(page:any)=>{opened.push(page);return{};};
+ manage.click();await flush();assert.deepEqual(m.sent.filter(message=>message.type==='service.open'),[{type:'service.open',target:'overview',serviceUrl:away}]);assert.deepEqual(opened,[{url:away+'/#overview',active:true}]);
+ leave.click();await flush();assert.deepEqual(removed,[],'第一下只要确认');assert.equal(leave.textContent,'确认断开');
+ leave.click();await flush();assert.deepEqual(removed,[{type:'service.remove',serviceUrl:away}]);assert.match(m.$('#service-result').textContent,/已断开 lab-pc/);
+});
+
+test('连着几台时，标签组卡片写明会话在哪台电脑上',async t=>{
+ const group=(groupId:number,title:string,service:string)=>({profileId:profile.profileId,groupId,windowId:1,title,color:'blue',startedAt:'',agentId:'a'+groupId,sessionId:'abc12'+groupId,online:true,working:false,service,session:{local:true,client:'codex',version:'1'},tabs:[]});
+ const m=await mountOptions(t,message=>message.type==='service.summary'?{profileId:profile.profileId,agents:[],groups:[group(1,'Codex','desk-pc'),group(2,'Codex · lab-pc','lab-pc')],versions:{},unread:[]}:undefined,{...paired,status:{state:'connected',message:'已连接服务'},services:[link(lan,'desk-pc','connected'),link(away,'lab-pc','connected')]});
+ await flush();const cards=m.dom.doc.querySelectorAll('.group-card');assert.equal(cards.length,2);assert.match(cards[0]!.textContent,/在 desk-pc 上/);assert.match(cards[1]!.textContent,/在 lab-pc 上/);
+});
+
+test('主服务没连上、别的电脑连着：浏览器仍是可用的，Agent 列表照常读，每个 Agent 写明在哪台',async t=>{
+ const agent=(id:string,label:string,service:string)=>({id,label,service,readOnly:false,online:true,working:true,sessions:[{sessionId:'s-'+id,startedAt:'',lastSeenAt:'',working:true,operations:[]}]});
+ const m=await mountOptions(t,message=>message.type==='service.summary'?{profileId:profile.profileId,agents:[agent('a','Claude Code','lab-pc')],groups:[],versions:{[away]:'0.0.1'},unread:['desk-pc']}:undefined,{...paired,status:{state:'offline',message:'服务尚未连接，将自动重试。'},services:[link(lan,'desk-pc','offline'),link(away,'lab-pc','connected')]});
+ assert.match(m.$('#status').textContent,/可供 Agent 使用/);assert.equal(m.$('#status').dataset.state,'connected');assert.match(m.$('#service-connection-state').textContent,/未连接/);assert.match(m.$('#service-version').textContent,/将自动重试/);
+ await flush();assert.match(m.$('#group-list').textContent,/Claude Code（lab-pc）/);assert.match(m.$('#group-list').textContent,/desk-pc 上的 Agent 暂时读不到/);
+});

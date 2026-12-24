@@ -23,7 +23,8 @@ const NOT_GROUPED: Record<string, string> = { pinned: '固定的标签页', othe
 interface GroupTab { tabId: number; title: string; active: boolean; popup?: boolean }
 interface Dissolved { owner: string; tabIds: number[] }
 interface Former { owner: string; agentId: string; title: string; endedAt: string; sameOrigin: boolean; claimed: boolean; ungrouped: boolean; pinned: boolean }
-interface TabState { missing?: boolean; member?: boolean; takenBack?: boolean; holder?: string; former?: Former }
+// elsewhere：同一个浏览器还连着别的电脑上的服务，那边的会话正在用这个标签页；值是那台电脑的名字。holder 是那边的会话，这个服务不认识。
+interface TabState { missing?: boolean; member?: boolean; takenBack?: boolean; holder?: string; elsewhere?: string; former?: Former }
 const clock = (iso: string) => { const at = new Date(iso); return Number.isNaN(at.getTime()) ? iso : `${String(at.getHours()).padStart(2, '0')}:${String(at.getMinutes()).padStart(2, '0')}`; };
 interface GroupRecord { groupId: number; windowId: number; owner: string; agentId: string; title: string; startedAt: string; color?: string; tabs: GroupTab[] }
 export interface AgentGroupView {
@@ -31,6 +32,8 @@ export interface AgentGroupView {
   agentId: string; sessionId: string; online: boolean; working: boolean; session?: AgentSessionView; lastUsedAt?: string;
   tabs: (GroupTab & { operation?: string })[];
 }
+
+export const usedElsewhere = (machine: string) => new BrowserError('TAB_CLAIMED', `这个标签页正由另一台电脑（${machine}）上的 Agent 使用，未接管。不要抢；用 chrome_new_tab 开新标签页，或等它用完。`, NOT_DISPATCHED);
 
 /** 服务端不存组状态：组的归属记在扩展里，真假以 Chrome 为准，这里只负责通知和对账。任何失败都不影响已经完成的业务动作。 */
 export class AgentGroups {
@@ -64,11 +67,11 @@ export class AgentGroups {
     return found?.windowId;
   }
   /** 不是 MCP 会话或扩展不支持标签组时没有组，返回 undefined；是会话却没进组的，返回原因。 */
-  async join(principal: Principal, owner: string, profileId: string, tabId: number, claimed: boolean): Promise<{ grouped: true; group: { groupId: number; title: string } } | { grouped: false; reason: string } | undefined> {
+  async join(principal: Principal, owner: string, profileId: string, tabId: number, claimed: boolean): Promise<{ grouped: true; group: { groupId: number; title: string } } | { grouped: false; reason: string; elsewhere?: string } | undefined> {
     if (!this.supported(profileId) || !this.presence.isSession(principal, owner)) return undefined;
     const key = agentKey(principal);
-    const result = await this.broker.command(profileId, 'group.join', { tabId, owner, agentId: key, title: groupTitle(principal.label), color: groupColor(key), claimed }, COMMAND_MS).catch(() => undefined) as { grouped?: boolean; groupId?: number; title?: string; reason?: string } | undefined;
-    if (!result?.grouped) return { grouped: false, reason: NOT_GROUPED[result?.reason ?? 'unreachable'] ?? String(result?.reason) };
+    const result = await this.broker.command(profileId, 'group.join', { tabId, owner, agentId: key, title: groupTitle(principal.label), color: groupColor(key), claimed }, COMMAND_MS).catch(() => undefined) as { grouped?: boolean; groupId?: number; title?: string; reason?: string; elsewhere?: string } | undefined;
+    if (!result?.grouped) return { grouped: false, reason: NOT_GROUPED[result?.reason ?? 'unreachable'] ?? String(result?.reason), ...(result?.elsewhere ? { elsewhere: result.elsewhere } : {}) };
     return { grouped: true, group: { groupId: Number(result.groupId), title: String(result.title) } };
   }
   private async tabState(principal: Principal, owner: string, profileId: string, tabId: number) {
@@ -87,20 +90,21 @@ export class AgentGroups {
     const lease = this.broker.holder(profileId, tabId);
     if (!state || state.member || lease === owner) return undefined;
     const former = state.former, live = this.presence.liveOwners();
-    if (former && !state.holder && !(lease && live.has(lease)) && former.agentId === agentKey(principal) && former.sameOrigin && former.ungrouped && !live.has(former.owner)) {
+    if (former && !state.holder && !state.elsewhere && !(lease && live.has(lease)) && former.agentId === agentKey(principal) && former.sameOrigin && former.ungrouped && !live.has(former.owner)) {
       const joined = await this.join(principal, owner, profileId, tabId, former.claimed);
       if (joined?.grouped) return `这个标签页原来属于本 Agent 已结束的会话（${clock(former.endedAt)} 结束），没有别人占用，已自动接回本会话的标签组。`;
     }
-    const where = former ? (former.agentId === agentKey(principal)
+    const where = state.elsewhere ? `它正由另一台电脑（${state.elsewhere}）上的 Agent 使用，不能写也不能接管；用 chrome_new_tab 开新标签页。` : former ? (former.agentId === agentKey(principal)
       ? `这个标签页原来属于本 Agent 已结束的会话（${clock(former.endedAt)} 结束）${former.sameOrigin ? '' : '，后来页面换到了别的网站'}，没有自动接回。确认还要用它就 chrome_claim_tab 接管。`
       : `这个标签页原来属于另一个 Agent「${former.title}」的会话（${clock(former.endedAt)} 结束），现在没人占用。确认要用就 chrome_claim_tab 接管。`)
       : state.holder ? '它在另一个会话的标签组里，不能写也不能接管；用 chrome_new_tab 开新标签页。'
       : '写操作只能在本会话的标签组里：用 chrome_new_tab 开新标签页，或先 chrome_claim_tab 接管它。';
     throw new BrowserError('TAB_OUTSIDE_GROUP', `这个标签页不属于本会话，未执行。${where}只读取页面不受限，用 chrome_inspect 或 readOnly 的 chrome_evaluate。`, NOT_DISPATCHED);
   }
-  /** 别的会话组里的标签页不能抢。那个会话已经结束、组还没解散的不算。 */
+  /** 别的会话组里的标签页不能抢，另一台电脑上的会话也一样。那个会话已经结束、组还没解散的不算。 */
   async assertClaimable(principal: Principal, owner: string, profileId: string, tabId: number) {
     const state = await this.tabState(principal, owner, profileId, tabId);
+    if (state?.elsewhere) throw usedElsewhere(state.elsewhere);
     if (state?.holder && this.presence.liveOwners().has(state.holder)) throw new BrowserError('TAB_CLAIMED', '这个标签页在另一个会话的标签组里，未接管。不要抢；用 chrome_new_tab 开新标签页，或等那个会话结束后再 chrome_claim_tab。', NOT_DISPATCHED);
   }
   async leave(principal: Principal, owner: string, profileId: string, tabId: number) { await this.forSession(principal, owner, profileId, 'group.leave', { tabId, owner }); }

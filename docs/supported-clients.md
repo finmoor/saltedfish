@@ -45,6 +45,6 @@ saltedfish connect --clients claude-desktop,codebuddy,workbuddy --keep-approvals
 
 `/mcp` 只接受服务所在电脑上的连接：连接两端地址相同，或对端为回环地址。其他电脑的请求返回 HTTP 403 `MCP_LOCAL_ONLY`，持有有效令牌也不能越过这一限制。连接本机内网 IP 符合这个条件。
 
-Chrome 扩展不受这条同机限制，可以从其他电脑连接服务。若 Agent 需要在另一台电脑使用，应在那台电脑另装 SaltedFish 服务。
+Chrome 扩展不受这条同机限制，可以从其他电脑连接服务。若 Agent 需要在另一台电脑使用，应在那台电脑另装 SaltedFish 服务，再让扩展同时连上它，见[几台电脑的 Agent 同时用一个 Chrome](npm.md#几台电脑的-agent-同时用一个-chrome)。
 
 Claude Desktop 的 `mcp-bridge` 只转换 stdio 与 HTTP，不绕过同机限制，不启动另一套服务，也不使用管理员凭据。具体配置见[Claude Desktop 配置](client-compatibility.md#claude-desktop)。

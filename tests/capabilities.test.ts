@@ -35,10 +35,11 @@ test('握手线上内容保持：服务公布的能力与此前版本逐项相�
 });
 
 test('真实扩展后台使用这张表，自己不再手写能力字符串', async () => {
-  const source = await read('extension/background.ts');
+  // 声明在后台，对服务的最低要求在每条连接的握手里（service-link.ts）
+  const source = await read('extension/background.ts'), link = await read('extension/service-link.ts');
   // 商店版和默认版的声明都由 shared.ts 的 extensionCapabilities 从 EXTENSION_CAPABILITIES 算出
-  assert.ok(source.includes('extensionCapabilities(STORE_BUILD)') && source.includes('EXTENSION_REQUIRES_SERVER'));
-  for (const name of all) assert.ok(!source.includes(`'${name}'`) && !source.includes(`"${name}"`), `background.ts 不应手写 '${name}'`);
+  assert.ok(source.includes('extensionCapabilities(STORE_BUILD)') && link.includes('EXTENSION_REQUIRES_SERVER'));
+  for (const name of all) for (const text of [source, link]) assert.ok(!text.includes(`'${name}'`) && !text.includes(`"${name}"`), `扩展后台不应手写 '${name}'`);
 });
 
 test('测试替身：假扩展 = 真扩展的声明去掉三项有意缺省的能力（dialog-control 需要的用例自己加；activity 无消费方；tab-groups 要真的 Chrome）', () => {

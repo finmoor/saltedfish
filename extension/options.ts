@@ -90,7 +90,10 @@ async function save(settings: Record<string, unknown>) {
   if (response?.error || !response?.saved) throw new Error(response?.error ? String(response.error).replace(/^Error:\s*/, '') : '设置未保存，请检查连接状态后重试。');
 }
 const reason = (error: unknown) => error instanceof Error ? error.message : String(error);
-interface SettingsSnapshot {settings:{profileId:string;port:number;serviceUrl?:string;enabled:boolean;pausedReason?:string;autoResume?:boolean;resumeAt?:number;showCursor?:boolean;humanInput?:boolean};instanceId:string;status?:{state:string}}
+interface ServiceView {address:string;primary:boolean;name:string;status:{state:string;message:string}}
+interface SettingsSnapshot {settings:{profileId:string;port:number;serviceUrl?:string;enabled:boolean;pausedReason?:string;autoResume?:boolean;resumeAt?:number;showCursor?:boolean;humanInput?:boolean};instanceId:string;status?:{state:string};services?:ServiceView[]}
+// 连着几个服务时，有一个连上，浏览器就能用；旧后台不报 services，按主服务算。
+const usable=(response:SettingsSnapshot)=>response.status?.state==='connected'||!!response.services?.some(item=>item.status.state==='connected');
 async function groupAction(type:string,group:AgentGroup,button:HTMLButtonElement){
   const message=document.querySelector<HTMLElement>('#agents-status')!;
   button.disabled=true;
@@ -100,30 +103,32 @@ async function groupAction(type:string,group:AgentGroup,button:HTMLButtonElement
 }
 const groupNote=(text:string)=>{const note=document.createElement('p');note.className='agent-group-empty';note.textContent=text;return note;};
 async function refreshAgents(response:SettingsSnapshot){
-  const requestKey=JSON.stringify([response.settings.profileId,response.instanceId,serviceUrl,response.settings.enabled,response.status?.state]);
+  const requestKey=JSON.stringify([response.settings.profileId,response.instanceId,serviceUrl,response.settings.enabled,response.status?.state,response.services?.map(item=>[item.address,item.status.state])]);
   if(agentsLoading===requestKey)return;agentsLoading=requestKey;
   const revision=++agentsRevision,profileId=response.settings.profileId;
   const message=document.querySelector<HTMLElement>('#agents-status')!,groupList=document.querySelector<HTMLElement>('#group-list')!;
   const clear=(text:string,error=false)=>{groupList.replaceChildren();groupsKey='';message.textContent=text;message.dataset.error=String(error);};
   currentProfileId=profileId;
   if(!serviceUrl){clear('服务地址无效，请重新填写连接设置。',true);agentsLoading='';return;}
-  if(!response.settings.enabled||response.status?.state!=='connected'){clear(response.settings.enabled?'连接服务后，这里会显示正在用这个浏览器的 Agent。':'浏览器已暂停。继续连接后可查看 Agent 状态。');agentsLoading='';return;}
+  if(!response.settings.enabled||!usable(response)){clear(response.settings.enabled?'连接服务后，这里会显示正在用这个浏览器的 Agent。':'浏览器已暂停。继续连接后可查看 Agent 状态。');agentsLoading='';return;}
   try{
-    const data=await chrome.runtime.sendMessage({type:'service.summary'}) as {error?:string;profileId?:string;agents?:AgentSummary[];groups?:AgentGroup[];version?:string};
+    const data=await chrome.runtime.sendMessage({type:'service.summary'}) as {error?:string;profileId?:string;agents?:(AgentSummary&{service?:string})[];groups?:(AgentGroup&{service?:string})[];version?:string;versions?:Record<string,string>;unread?:string[]};
     if(revision!==agentsRevision||profileId!==currentProfileId)return;
     if(data.error)throw new Error(data.error);
     if(data.profileId!==profileId||!Array.isArray(data.agents))throw new Error('返回的浏览器身份不匹配，未显示其他浏览器的 Agent。');
     const agents=data.agents,groups=data.groups||[];
     // 读页面不用开组，只看标签组会以为它没在用。
-    const outside=agents.filter(agent=>agentConnection(agent).tone==='active'&&!groups.some(group=>group.agentId===agent.id)).map(agent=>agent.label);
+    const several=(response.services?.length||0)>1,outside=agents.filter(agent=>agentConnection(agent).tone==='active'&&!groups.some(group=>group.agentId===agent.id&&group.service===agent.service)).map(agent=>several&&agent.service?`${agent.label}（${agent.service}）`:agent.label);
     message.dataset.error='false';message.textContent='';
-    document.querySelector('#service-version')!.textContent=data.version?'服务 '+data.version:'';
-    const nextGroups=JSON.stringify([groups,outside,agents.length>0]);
+    // 主服务没连上时这一行写着原因（refresh），不拿版本盖掉。
+    const version=data.versions?data.versions[serviceUrl]:data.version;if(response.status?.state==='connected')document.querySelector('#service-version')!.textContent=version?'服务 '+version:'';
+    const unread=data.unread||[],nextGroups=JSON.stringify([groups,outside,agents.length>0,unread]);
     if(nextGroups!==groupsKey){
       groupsKey=nextGroups;
       replaceGroupCards(groupList,groups.map(item=>groupCard(item,{onShow:(group,button)=>groupAction('group.show',group,button),onRelease:(group,button)=>groupAction('group.release',group,button)})));
       if(outside.length)groupList.append(groupNote(outside.join('、')+' 正在用这个浏览器，没有开标签组。'));
       else if(!groups.length)groupList.append(groupNote(agents.length?'现在没有 Agent 在用这个浏览器。':'还没有 Agent 获准使用这个浏览器，到管理页授权。'));
+      if(unread.length)groupList.append(groupNote(`${unread.join('、')} 上的 Agent 暂时读不到，稍后自动重试。`));
     }
   }catch(error){if(revision===agentsRevision&&profileId===currentProfileId)clear(reason(error),true);}
   finally{if(revision===agentsRevision)agentsLoading='';}
@@ -145,6 +150,52 @@ document.addEventListener('click',event=>{
     .finally(()=>{openingWorkbench=false;workbenchButtons();});
 });
 launchFallback.addEventListener('click',event=>{event.preventDefault();const target=fallbackTarget;if(openingWorkbench||!target||target.origin!==serviceUrl||target.profile!==currentProfileId)return;openingWorkbench=true;workbenchButtons();void openManagementTab(target.origin,target.origin+'/#'+target.route).then(()=>launchFeedback('已打开当前服务的登录页。')).catch(()=>launchFeedback('无法打开管理页，请核对服务地址。',true)).finally(()=>{openingWorkbench=false;workbenchButtons();});});
+
+// 别的电脑上的服务：和主服务同时连着，那边的 Agent 也用这个浏览器。
+const moreServices=document.querySelector<HTMLElement>('#more-services')!,serviceList=document.querySelector<HTMLElement>('#service-list')!,serviceForm=document.querySelector<HTMLFormElement>('#service-form')!;
+const serviceCode=document.querySelector<HTMLInputElement>('#service-code')!,serviceAdd=document.querySelector<HTMLButtonElement>('#service-add')!,serviceResult=document.querySelector<HTMLElement>('#service-result')!;
+const LEAVE_CONFIRM_MS=4000;
+let servicesKey='',addedService='';
+const stateLabel=(state:string)=>state==='connected'?'已连接':state==='paused'?'已暂停':state==='connecting'||state==='starting'?'连接中':'未连接';
+function reportService(text:string,failed=false){serviceResult.dataset.error=String(failed);serviceResult.textContent=text;}
+function showServiceForm(open:boolean){serviceForm.hidden=!open;serviceAdd.setAttribute('aria-expanded',String(open));if(open)serviceCode.focus();}
+async function serviceMessage(message:Record<string,unknown>){const result=await chrome.runtime.sendMessage(message);if(!result||result.error)throw new Error(result?.error?String(result.error).replace(/^Error:\s*/,''):'扩展后台没有回应，请重新打开这个页面。');return result;}
+async function openService(address:string){
+  const result=await serviceMessage({type:'service.open',target:'overview',serviceUrl:address});if(result.unreachable)throw new Error(unreachableMessage(address));
+  const url=serviceSettingsLoginUrl(result.url,address,'overview',result.authenticated===true);if(!url)throw new Error('管理页地址与这个服务不一致，已停止跳转。');await openManagementTab(address,url);
+}
+function rowButton(text:string,label:string,action:(button:HTMLButtonElement)=>Promise<void>){
+  const button=document.createElement('button');button.type='button';button.className='secondary';button.textContent=text;button.setAttribute('aria-label',label);
+  button.addEventListener('click',()=>{button.disabled=true;reportService('');void action(button).catch(error=>reportService(reason(error),true)).finally(()=>{button.disabled=false;});});return button;
+}
+function serviceRow(item:ServiceView){
+  const row=document.createElement('div'),about=document.createElement('div'),name=document.createElement('strong'),state=document.createElement('span'),where=document.createElement('p'),actions=document.createElement('div');
+  row.className='service-row';row.setAttribute('role','listitem');row.dataset.state=item.status.state;about.className='service-about';state.className='service-state';where.className='service-url';actions.className='service-row-actions';
+  name.textContent=item.name;state.textContent=stateLabel(item.status.state);where.textContent=item.address;about.append(name,state,where);
+  // 连不上、被拒时写明原因，连着的时候不占地方。
+  if(['error','offline'].includes(item.status.state)&&item.status.message){const note=document.createElement('p');note.className='hint';note.textContent=item.status.message;about.append(note);}
+  const leave=rowButton('断开',`断开 ${item.name}`,async button=>{
+    // 断开后要重新配对才能接回，点两下才算。
+    if(button.dataset.confirm!=='true'){button.dataset.confirm='true';button.textContent='确认断开';setTimeout(()=>{button.dataset.confirm='false';button.textContent='断开';},LEAVE_CONFIRM_MS);return;}
+    await serviceMessage({type:'service.remove',serviceUrl:item.address});reportService(`已断开 ${item.name}，那边的 Agent 不能再用这个浏览器。`);await refresh();
+  });
+  actions.append(rowButton('管理页 ↗',`打开 ${item.name} 的管理页`,()=>openService(item.address)),leave);row.append(about,actions);return row;
+}
+function renderServices(services:ServiceView[]|undefined){
+  moreServices.hidden=!services;if(!services)return;
+  const others=services.filter(item=>!item.primary),key=JSON.stringify(others),added=services.find(item=>item.address===addedService);
+  if(added?.status.state==='connected'){addedService='';reportService(`已连接 ${added.name}。`);}
+  if(key===servicesKey)return;servicesKey=key;serviceList.replaceChildren(...others.map(serviceRow));
+}
+serviceAdd.addEventListener('click',()=>{reportService('');showServiceForm(!!serviceForm.hidden);});
+serviceForm.addEventListener('submit',event=>{
+  event.preventDefault();reportService('');
+  void(async()=>{
+    const code=serviceCode.value.trim();if(!code)throw new Error('请先粘贴配对码。');
+    const paired=parseBrowserConnection(code);await serviceMessage({type:'service.add',connectionCode:code});
+    serviceCode.value='';showServiceForm(false);addedService=paired.serviceUrl;reportService(`已添加，正在连接 ${paired.serviceUrl}…`);await refresh();
+  })().catch(error=>reportService(reason(error),true));
+});
 
 const updateStrip=document.querySelector<HTMLElement>('#update-strip')!,updateTitle=document.querySelector<HTMLElement>('#update-title')!,updateDetail=document.querySelector<HTMLElement>('#update-detail')!,updateResult=document.querySelector<HTMLElement>('#update-result')!;
 const updateButton=document.querySelector<HTMLButtonElement>('#update-button')!,updateFolder=document.querySelector<HTMLButtonElement>('#update-folder')!;
@@ -198,21 +249,25 @@ async function refresh(fill = false) {
   (document.querySelector('#auto-resume') as HTMLInputElement).checked = response.settings.autoResume === true;
   (document.querySelector('#show-cursor') as HTMLInputElement).checked = response.settings.showCursor !== false;
   (document.querySelector('#human-input') as HTMLInputElement).checked = response.settings.humanInput !== false;
-  status.textContent = !enabled ? paused : state === 'connected'
+  // 主服务没连上、别的电脑连着时，浏览器照样能用；主服务的问题写在它那一栏。
+  const available = enabled && (state === 'connected' || usable(response));
+  status.textContent = !enabled ? paused : available
     ? `可供 Agent 使用 · ${activities.length ? `正在执行 ${activities.length} 项操作` : '当前空闲'}`
     : response.status?.message || response.error || '正在确认浏览器连接状态…';
   // 连接出错（握手被拒、服务与扩展版本不一致……）时状态条换成醒目的红色系，不能和“已连接”长得一样；旧后台也是这样返回 state 的。
-  status.dataset.state = state;
+  status.dataset.state = available ? 'connected' : state;
   document.querySelector('#profile-name')!.textContent=savedName;
   document.querySelector('#browser-scope-note')!.textContent=`改名、暂停和恢复只针对“${savedName}”，不会暂停其他浏览器。`;
   toggle.disabled=false;toggle.textContent = enabled ? '暂停所有 Agent' : '继续连接';
   toggle.setAttribute('aria-label',`${enabled ? '暂停所有' : '恢复'} Agent 对“${savedName}”的使用`);
-  activity.textContent = state==='connected' ? activities.map((item: { tabId?: number; operation: string }) => `标签 ${item.tabId ?? '—'} · ${item.operation}`).join('\n') : '';
+  activity.textContent = available ? activities.map((item: { tabId?: number; operation: string }) => `标签 ${item.tabId ?? '—'} · ${item.operation}`).join('\n') : '';
   document.querySelector('#identity')!.textContent = `配置 ID：${response.settings.profileId}`;
   try{serviceUrl=serviceAddress(response.settings.serviceUrl||'http://127.0.0.1:'+response.settings.port);}catch{serviceUrl='';}
   currentProfileId=response.settings.profileId;
   document.querySelector('#service-address')!.textContent=serviceUrl||'尚未设置服务';
   document.querySelector('#service-connection-state')!.textContent=(state==='connected'?'已连接':state==='paused'?'已暂停':state==='connecting'?'连接中':'未连接')+(serviceUrl?' · '+serviceTransportLabel(serviceUrl):'');
+  if(available&&state!=='connected')document.querySelector('#service-version')!.textContent=response.status?.message||'';
+  renderServices(response.services);
   if(fill||setupActive&&!unpaired)(form.elements.namedItem('serviceUrl') as HTMLInputElement).value=serviceUrl;
   if(unpaired&&!setupActive){if(response.serviceKnown)setupAddress.value=serviceUrl;setupCode.focus();}
   setupActive=unpaired;

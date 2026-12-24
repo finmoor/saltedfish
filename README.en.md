@@ -37,7 +37,7 @@ No site list, no blocked actions. What an agent may touch, and how far it may go
 
 **Agents on a server drive the Chrome on your desk**
 
-A headless server needs no browser and no sign-ins. Agents run on the server and click through the signed-in pages in your desktop Chrome. Chrome on several computers can join, and agents pick one by name.
+A headless server needs no browser and no sign-ins. Agents run on the server and click through the signed-in pages in your desktop Chrome. Chrome on several computers can join, and agents pick one by name. One Chrome can also serve agents on several computers at once.
 
 </td>
 </tr>
@@ -109,6 +109,12 @@ Open the link on your own computer, create a pairing code, then get the extensio
 
 Agents must run on the same machine as the service. A LAN uses plain HTTP; add a certificate to cross the public internet. See the [install guide](docs/npm.md) (Chinese).
 
+### Agents on several computers, one Chrome
+
+Install SaltedFish on each computer. With the extension already connected to one, add another: click the extension icon, choose 再连一台 (Connect another) under 别的电脑 (Other computers), and paste the pairing code from that computer's dashboard.
+
+They work at the same time, each in its own tabs. A tab one computer is working in can be read but not changed from the others. Details are in the [install guide](docs/npm.md#几台电脑的-agent-同时用一个-chrome) (Chinese).
+
 ### Everyday commands
 
 ```sh
@@ -143,7 +149,7 @@ flowchart LR
   class svc core
 ```
 
-Agents connect to the service's MCP endpoint, the extension dials out to the service, and the service handles authorization, queuing, the operation log and recovery. On Windows and macOS the service listens on localhost only; on Linux it listens on the LAN IP so Chrome on other computers can connect. The agent endpoint `/mcp` only accepts connections from the machine the service runs on.
+Agents connect to the service's MCP endpoint, the extension dials out to the service, and the service handles authorization, queuing, the operation log and recovery. On Windows and macOS the service listens on localhost only; on Linux it listens on the LAN IP so Chrome on other computers can connect. One extension can connect to services on several computers at once. The agent endpoint `/mcp` only accepts connections from the machine the service runs on.
 
 ## Handing it to an agent
 

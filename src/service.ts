@@ -18,7 +18,7 @@ import { waitForResponse, waitForDownload, waitForTabDownload } from './event-wa
 import type { ResponseWaitArgs, DownloadWaitArgs } from './event-wait-tools.js';
 import { FileTransferManager, type DownloadForExport } from './file-transfer.js';
 import { AgentPresence } from './agent-presence.js';
-import { AgentGroups } from './agent-groups.js';
+import { AgentGroups, usedElsewhere } from './agent-groups.js';
 import { isDesktopSettingsUrl } from './desktop-links.js';
 import {serviceNetwork} from './service-network.js';
 import {stageBrowserUploads} from './browser-upload.js';
@@ -135,6 +135,7 @@ export class BrowserService {
     this.broker = new Broker(config.eventLimit, config.eventByteLimit, config.maxTabLeases); this.state = new StateStore(config.dataDir,serviceNetwork(config).legacyBridge?1:3);
     this.presence = new AgentPresence(id=>id==='admin'?adminPrincipal:this.state.principal(id),Date.now,{list:()=>this.state.agentUsage(),record:(agentId,profileId,at)=>this.state.recordAgentUsage(agentId,profileId,at)});
     this.groups = new AgentGroups(this.broker,this.presence);
+    this.broker.onRenamed = info => { try { this.state.rememberProfile(info); } catch { /* 名称只用来显示，记不下就等下次重连。 */ } };
     try {
       const folder = path.join(config.dataDir, 'results');
       for (const file of readdirSync(folder, { withFileTypes: true })) {
@@ -435,6 +436,8 @@ export class BrowserService {
       await this.groups.assertClaimable(principal, owner, profileId, tabId);
       const claimed = broker.claim(profileId, tabId, owner, Number(args.seconds),principal.remoteAgentId?`remote:${principal.remoteAgentId}`:principal.id);
       const joined = await this.groups.join(principal, owner, profileId, tabId, true);
+      // 核对之后被另一台电脑上的会话抢先了：扩展只认一个，这边的占用退掉。
+      if (joined?.grouped === false && joined.elsewhere) { broker.release(profileId, tabId, owner, takeOverRemote); throw usedElsewhere(joined.elsewhere); }
       return joined?.grouped ? { ...claimed, group: joined.group } : claimed;
     }
     if (name === 'chrome_release_tab') {

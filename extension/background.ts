@@ -1,39 +1,58 @@
-import { execute, detachAll, attachEvents, isTabBusy, hasActiveOperations, cancelOperations, setAdminOrigins, setCursorShown, setHumanInput, setServiceAddress, sweepUploadDownloads } from './executor';
-import { BrowserError, errorInfo, adminOrigins, extensionCapabilities, EXTENSION_REQUIRES_SERVER, type JsonObject, type WireCommand } from '../src/shared';
+import { execute, beginCommand, detachAll, detachTabs, attachEvents, isTabBusy, hasActiveOperations, cancelOperations, setAdminOrigins, setCursorShown, setHumanInput, sweepUploadDownloads } from './executor';
+import { BrowserError, errorInfo, adminOrigins, extensionCapabilities, hideAdminTab, NOT_DISPATCHED, type JsonObject, type WireCommand } from '../src/shared';
 import { STORE_BUILD } from './build-target';
-import { BridgeHandshake, extensionUpdateProof, newNonce, sameProof } from './bridge-auth';
-import {serviceAddress,bridgeAddress} from '../src/service-address';
+import { extensionUpdateProof, newNonce, sameProof } from './bridge-auth';
+import {loopbackAddress,serviceAddress} from '../src/service-address';
 import {isNewerVersion} from '../ui/extension-version.js';
 import {VERSION} from '../src/version';
 import {parseBrowserConnection} from '../src/browser-connection';
 import {settingsTarget} from '../ui/desktop-link.js';
 import {FILE_CHUNK_BYTES} from '../src/file-limits';
-import {migratedConnection,type ConnectionSettings,type PauseReason} from './connection-migration';
+import {migratedConnection,type ConnectionSettings,type PauseReason,type ServiceConnection} from './connection-migration';
 import {reachable} from './service-probe';
-import {attachGroupEvents,dissolveGroups,groupCommand,showGroup} from './tab-groups';
+import {attachGroupEvents,claimWrite,dissolveGroups,groupCommand,moveService,setGroupServices,showGroup} from './tab-groups';
+import {ServiceLink,type LinkCall,type LinkStatus} from './service-link';
 
 type Settings=ConnectionSettings;
 const address=(config:Settings)=>serviceAddress(config.serviceUrl||`http://127.0.0.1:${config.port}`);
 const PAIRING_KEY = /^[a-f0-9]{64}$/;
-let socket: WebSocket | undefined;
-let connecting = false;
+// 一个浏览器可以同时连几个服务：本机一个，别的电脑（服务器、开发机）各一个，几边的 Agent 一起用它。
+// 主服务是最先配对的那个，字段直接放在设置里（旧版扩展也认）；其余的放 others。两种连接走同一套代码。
+const MAX_SERVICES = 8;
+const connections = (config: Settings): ServiceConnection[] => [
+  { serviceUrl: address(config), token: config.token, ...(config.pairingId ? { pairingId: config.pairingId } : {}), ...(config.managerToken ? { managerToken: config.managerToken } : {}), ...(config.machine ? { machine: config.machine } : {}) },
+  ...(config.others ?? []),
+];
+const links = new Map<string, ServiceLink>();
 let retry: ReturnType<typeof setTimeout> | undefined;
-let heartbeat: ReturnType<typeof setInterval> | undefined;
-let handshake: ReturnType<typeof setTimeout> | undefined;
-let retryMs = 1000;
 const instanceId = crypto.randomUUID();
-let status = { state: 'starting', message: '' };
-let compatibleServer = false;
-let connectedService:{serviceId?:string;canManage:boolean;extensionRelease?:{version:string;versionName:string}}={canManage:false};
-// 每条连接各自的握手状态：握手完成前不发送事件、不执行命令。
-const bridges = new WeakMap<WebSocket, BridgeHandshake>();
-const activities = new Map<string, { operation: string; tabId?: number; startedAt: string }>();
+// 没有连接时的状态：刚启动、暂停、还没配对。有连接时看各条连接自己的。
+let idle: LinkStatus | undefined = { state: 'starting', message: '' };
+const statusOf = (config: Settings): LinkStatus => idle ?? links.get(address(config))?.status ?? { state: 'starting', message: '' };
+const activities = new Map<string, { operation: string; tabId?: number; startedAt: string; service: string }>();
+// 哪些服务碰过这个标签页、最近一次什么时候：网络、控制台、弹窗这类页面里的事件只发给它们，不相干的电脑收不到。
+const tabUsers = new Map<number, Map<string, number>>();
+// 会话断线两分钟内还算在用它的标签页：连接闪断、服务重启时别的电脑不能趁机接管。
+const GROUP_GRACE_MS = 2 * 60_000;
+const inUse = (service: string) => { const link = links.get(service); return !!link && (link.ready || Date.now() - link.lostAt < GROUP_GRACE_MS); };
+/** 给人看的服务名：服务报的机器名，没有就用地址；两台重名（克隆出来的虚拟机常这样）时带上地址。 */
+function serviceName(config: Settings, service: string) {
+  const all = connections(config), machine = (address: string) => links.get(address)?.service.machine ?? all.find(item => item.serviceUrl === address)?.machine, name = machine(service), where = new URL(service).host;
+  return !name ? where : all.some(item => item.serviceUrl !== service && machine(item.serviceUrl) === name) ? `${name} · ${where}` : name;
+}
+// 带的扩展最新的那个服务：一键更新从它那里拿。
+function newestRelease() {
+  let best: { link: ServiceLink; version: string; versionName: string } | undefined;
+  for (const link of links.values()) { const release = link.ready ? link.service.extensionRelease : undefined; if (release && (!best || isNewerVersion(release.version, best.version))) best = { link, ...release }; }
+  return best;
+}
 async function updateActivity() {
-  const config = await settings(), release = connectedService.extensionRelease, updateReady = !STORE_BUILD && status.state === 'connected' && !!release && isNewerVersion(release.version, chrome.runtime.getManifest().version);
-  await chrome.action.setBadgeText({ text: !config.enabled ? 'OFF' : activities.size ? String(activities.size) : updateReady ? 'NEW' : status.state === 'connected' ? 'ON' : '' });
+  const config = await settings(), release = newestRelease(), updateReady = !STORE_BUILD && !!release && isNewerVersion(release.version, chrome.runtime.getManifest().version);
+  const online = [...links.values()].filter(link => link.ready).length, status = statusOf(config);
+  await chrome.action.setBadgeText({ text: !config.enabled ? 'OFF' : activities.size ? String(activities.size) : updateReady ? 'NEW' : online ? 'ON' : '' });
   // 角标：蓝是连着，橙是 Agent 正在操作（和弹窗、管理页同一套颜色）
   await chrome.action.setBadgeBackgroundColor({ color: activities.size ? '#c24100' : '#1d2fe0' });
-  await chrome.action.setTitle({ title: `${config.label} · ${activities.size ? `${activities.size} 个操作进行中` : updateReady ? `有新版本 ${release.versionName}，点开更新` : status.message || status.state}` });
+  await chrome.action.setTitle({ title: `${config.label} · ${activities.size ? `${activities.size} 个操作进行中` : updateReady ? `有新版本 ${release.versionName}，点开更新` : links.size > 1 ? `已连接 ${online}/${links.size} 个服务` : status.message || status.state}` });
 }
 // 重载会关掉设置页，换一个新标签告诉用户更新好了。
 async function announceUpdate() {
@@ -89,8 +108,16 @@ async function loadSettings(): Promise<Settings> {
   return value;
 }
 
+// 标签页开关、下载、暂停这些每个服务都要知道；页面里的事件只发给碰过这个标签页的服务。
+// 命令结束也都发：命令关掉了自己的标签页时，已经查不到谁在用；不是自己的命令，服务不理会。
+const SHARED_EVENT = /^(tabs\.|downloads\.|group\.|bridge\.(userPaused|paused|renamed|commandFinished)$)/;
+// 每个服务的管理页来源。管理页的地址可能带着一次性登录码：标签页事件发给别的服务之前去掉，自己的由那个服务按授权过滤。
+const adminPages = new Map<string, string[]>();
+const otherAdminPages = (service: string) => [...adminPages].flatMap(([address, origins]) => address === service ? [] : origins);
 function emit(method: string, params: JsonObject, tabId?: number) {
-  if (socket?.readyState === WebSocket.OPEN && bridges.get(socket)?.ready) socket.send(JSON.stringify({ type: 'event', method, params, tabId }));
+  const everyone = tabId === undefined || links.size === 1 || SHARED_EVENT.test(method), users = everyone ? undefined : tabUsers.get(tabId);
+  for (const link of links.values()) if (everyone || users?.has(link.address)) link.event(method, method.startsWith('tabs.') ? hideAdminTab(params, otherAdminPages(link.address)) : params, tabId);
+  if (method === 'tabs.removed' && tabId !== undefined) tabUsers.delete(tabId);
   if (method === 'bridge.userPaused') void pauseFromBrowser('debugging-canceled');
 }
 // 取消调试后自动恢复是用户在设置页里打开的；默认保持暂停，尊重用户点的“取消”。
@@ -99,15 +126,24 @@ attachEvents(emit);
 const groupReleased=(owner:string,tabIds:number[])=>emit('group.released',{owner,tabIds});
 attachGroupEvents(groupReleased);
 
+// 停用一条连接：停掉它派来的命令，别的连接不受影响。
+function dropLink(link: ServiceLink) {
+  link.stop(); links.delete(link.address); ended(link.address);
+}
+function ended(service: string) {
+  for (const [id, activity] of activities) if (activity.service === service) activities.delete(id);
+  cancelOperations(service);
+}
+async function releaseBrowser() { tabUsers.clear(); await detachAll(); }
+
 async function pauseFromBrowser(reason: PauseReason) {
   const config = await changeSettings(config => { config.enabled = false; config.pausedReason = reason; if (reason === 'debugging-canceled' && config.autoResume) config.resumeAt = Date.now() + AUTO_RESUME_MS; else delete config.resumeAt; });
   // 断开前告诉服务原因，chrome_profiles 才能说清这个浏览器为什么离线、怎么恢复。
   if (reason !== 'debugging-canceled') emit('bridge.paused', { reason });
-  const old = socket; socket = undefined; old?.close();
-  activities.clear();
-  if (retry) clearTimeout(retry); if (heartbeat) clearInterval(heartbeat); if (handshake) clearTimeout(handshake);
-  await detachAll();
-  status = { state: 'paused', message: config.resumeAt ? '在 Chrome 提示条里取消了调试，1 分钟后自动恢复连接。' : '此配置已暂停，调试连接已释放。点击继续连接后才能重新接管。' };
+  for (const link of [...links.values()]) dropLink(link);
+  if (retry) clearTimeout(retry);
+  await releaseBrowser();
+  idle = { state: 'paused', message: config.resumeAt ? '在 Chrome 提示条里取消了调试，1 分钟后自动恢复连接。' : '此配置已暂停，调试连接已释放。点击继续连接后才能重新接管。' };
   if (config.resumeAt) retry = setTimeout(() => void connect(), AUTO_RESUME_MS + 1000);
   await chrome.action.setBadgeText({ text: 'OFF' });
 }
@@ -117,152 +153,158 @@ async function signedInAccount() {
   try { return (await chrome.identity.getProfileUserInfo({ accountStatus: chrome.identity.AccountStatus.ANY })).email || undefined; } catch { return undefined; }
 }
 
+const host = {
+  async profile() {
+    // Chrome 登录的 Google 账号，帮用户分清是哪个 Chrome 配置；没登录 Chrome 就没有，不代表网站账号。
+    const config = await settings(), account = await signedInAccount();
+    // 扩展 ID 让服务认出同一台电脑上装了不同份的 SaltedFish：同名不同 ID 的两份扩展同时调试会被 Chrome 互相断开（executor.ts 的 DEBUGGER_CONFLICT）。
+    return { id: config.profileId, label: config.label, instanceId, version: chrome.runtime.getManifest().version, codeVersion: VERSION, userAgent: navigator.userAgent, capabilities: extensionCapabilities(STORE_BUILD), ...(chrome.runtime.id ? { extensionId: chrome.runtime.id } : {}), ...(account ? { account } : {}) };
+  },
+  command: handle,
+  async connected(link: ServiceLink) { if (link.service.machine) await rememberMachine(link.address, link.service.machine); await updateActivity(); },
+  disconnected(link: ServiceLink) { ended(link.address); void updateActivity().catch(() => {}); },
+};
+// 机器名记进设置：服务没连上时界面上也认得出是哪台。
+async function rememberMachine(service: string, machine: string) {
+  if (connections(await settings()).find(item => item.serviceUrl === service)?.machine === machine) return;
+  await changeSettings(next => { if (address(next) === service) next.machine = machine; else if (next.others) next.others = next.others.map(item => item.serviceUrl === service ? { ...item, machine } : item); });
+}
+// 让连接和设置一致：去掉不要的、换了配对的，补上新的。没变的连接不动，正在跑的操作不受影响。
+function syncLinks(config: Settings) {
+  const wanted = connections(config).filter(item => item.token);
+  for (const link of [...links.values()]) { const item = wanted.find(entry => entry.serviceUrl === link.address); if (!item || item.token !== link.credentials.token || item.pairingId !== link.credentials.pairingId) dropLink(link); }
+  for (const { serviceUrl, token, pairingId, managerToken } of wanted) if (!links.has(serviceUrl)) links.set(serviceUrl, new ServiceLink(serviceUrl, { token, ...(pairingId ? { pairingId } : {}), ...(managerToken ? { managerToken } : {}) }, host));
+  adminPages.clear();
+  for (const { serviceUrl } of connections(config)) { const url = new URL(serviceUrl); adminPages.set(serviceUrl, [serviceUrl, ...(loopbackAddress(url.hostname) ? adminOrigins(Number(url.port)) : [])]); }
+  // 每个连着的服务的管理页都受保护：哪台电脑上的 Agent 都不能操作任何一个。
+  setAdminOrigins([...new Set([...adminOrigins(config.port), ...[...adminPages.values()].flat(), ...(config.protectedServices || [])])]);
+  setGroupServices(address(config), inUse);
+}
 async function connect(): Promise<void> {
   if (await reloading) return;
-  if (connecting || socket?.readyState === WebSocket.OPEN || socket?.readyState === WebSocket.CONNECTING) return;
-  connecting = true;
+  let config = await settings();
+  // 自动恢复的时间到了就打开连接；Service Worker 睡着时由每 30 秒的 alarm 叫醒这里。
+  if (!config.enabled && config.resumeAt && Date.now() >= config.resumeAt) config = await changeSettings(next => { next.enabled = true; delete next.resumeAt; delete next.pausedReason; });
+  if (!config.enabled) { idle = { state: 'paused', message: config.resumeAt ? '在 Chrome 提示条里取消了调试，稍后自动恢复连接。' : '已暂停连接' }; return; }
+  if (!config.token) { idle = { state: 'unpaired', message: '请填写服务管理页生成的浏览器配对码。' }; return; }
+  idle = undefined; syncLinks(config);
+  await Promise.all([...links.values()].map(link => link.connect()));
+}
+
+// 会改页面的命令。别的服务上的会话正在用的标签页不能写：各服务只知道自己的会话，只有扩展看得全，旧版服务也靠这里挡住。读取不拦，和同一个服务里一样。
+const WRITES = new Set(['page.action', 'page.batch', 'page.upload', 'page.navigate', 'page.jobStart', 'page.dialog', 'tabs.close', 'tabs.detach', 'network.start', 'network.stop']);
+const writes = (operation: string, args: JsonObject) => WRITES.has(operation) || operation === 'page.evaluate' && args.readOnly !== true || operation === 'page.wait' && !!args.expression && args.readOnly !== true
+  || operation === 'page.cdp' && args.method !== 'Emulation.setFocusEmulationEnabled';
+async function useTab(link: ServiceLink, operation: string, args: JsonObject, tabId: number) {
+  const writing = writes(operation, args);
+  if (writing && links.size > 1) {
+    const holder = await claimWrite(tabId, link.address);
+    if (holder) throw new BrowserError('TAB_CLAIMED', `这个标签页正由另一台电脑（${serviceName(await settings(), holder)}）上的 Agent 使用，未执行。用 chrome_new_tab 开新标签页，或等它用完。`, NOT_DISPATCHED);
+  }
+  const users = tabUsers.get(tabId) ?? new Map<string, number>(), now = Date.now();
+  // 换了服务来写：上一个早就不碰它的不再收这个标签页的事件；刚读过的留着，它可能正等着某个请求。
+  if (writing) for (const [service, at] of users) if (service !== link.address && now - at > GROUP_GRACE_MS) users.delete(service);
+  tabUsers.set(tabId, users.set(link.address, now));
+}
+async function groupReply(link: ServiceLink, operation: string, args: JsonObject) {
+  const config = await settings(), several = connections(config).length > 1;
+  // 组标题上写明是哪台电脑的 Agent：两台都装了 Claude Code 时，光看名字分不清。主服务的不写。
+  const input = operation === 'group.join' && several && link.address !== address(config) ? { ...args, title: `${String(args.title)} · ${serviceName(config, link.address)}`.slice(0, 48) } : args;
+  const result = await groupCommand(operation, input, link.address) as JsonObject;
+  return typeof result?.elsewhere === 'string' ? { ...result, elsewhere: serviceName(config, result.elsewhere) } : result;
+}
+
+async function handle(link: ServiceLink, command: WireCommand, call: LinkCall) {
+  const epoch = beginCommand(link.address);
+  const changed = () => new BrowserError('CANCELLED', '连接已变化，未修改新连接的设置。', NOT_DISPATCHED);
+  if (command.operation === 'profile.pause') {
+    await changeSettings(config => { if (!call.live()) throw changed(); config.enabled = false; });
+    call.reply({ type: 'result', id: command.id, result: { paused: true, resume: '请在此配置的扩展里点击继续连接。' } });
+    await pauseFromBrowser('agent'); return;
+  }
+  let result: unknown;
+  let error: ReturnType<typeof errorInfo> | undefined;
+  // 标签组命令是几毫秒的协调，管理页还会轮询，不能让徽标闪动，也不算 Agent 在操作。
+  const grouping = command.operation.startsWith('group.'), tabId = typeof command.args.tabId === 'number' ? command.args.tabId : undefined;
   try {
-    let config = await settings();
-    // 自动恢复的时间到了就打开连接；Service Worker 睡着时由每 30 秒的 alarm 叫醒这里。
-    if (!config.enabled && config.resumeAt && Date.now() >= config.resumeAt) config = await changeSettings(next => { next.enabled = true; delete next.resumeAt; delete next.pausedReason; });
-    if (!config.enabled) { status = { state: 'paused', message: config.resumeAt ? '在 Chrome 提示条里取消了调试，稍后自动恢复连接。' : '已暂停连接' }; return; }
-    if (!config.token) { status = { state: 'unpaired', message: '请填写服务管理页生成的浏览器配对码。' }; return; }
-    status = { state: 'connecting', message: '' };
-    setAdminOrigins([...new Set([...adminOrigins(config.port),address(config),...(config.protectedServices||[])])]);
-    setServiceAddress(address(config));
-    // 配对密钥只作 HMAC 密钥：第一帧只带随机数，服务先证明自己，核对通过后扩展才发出自己的证明和身份。
-    // Chrome 登录的 Google 账号，帮用户分清是哪个 Chrome 配置；没登录 Chrome 就没有，不代表网站账号。
-    // 账号查询要在建 WebSocket 之前做完：建好后到绑定事件之间不能有 await，否则连接很快时 open/close 会漏掉。
-    const account = await signedInAccount();
-    const current = new WebSocket(bridgeAddress(address(config)));
-    socket = current;
-    // 扩展 ID 让服务认出同一台电脑上装了不同份的 SaltedFish：同名不同 ID 的两份扩展同时调试会被 Chrome 互相断开（executor.ts 的 DEBUGGER_CONFLICT）。
-    const bridge = new BridgeHandshake(config.token, { id: config.profileId, label: config.label, instanceId, version: chrome.runtime.getManifest().version, codeVersion: VERSION, userAgent: navigator.userAgent, capabilities: extensionCapabilities(STORE_BUILD), ...(chrome.runtime.id ? { extensionId: chrome.runtime.id } : {}), ...(account ? { account } : {}) },undefined,config.pairingId);
-    bridges.set(current, bridge);
-    handshake = setTimeout(() => { if (socket === current && status.state !== 'connected') current.close(); }, 8000);
-    current.onopen = () => current.send(bridge.hello());
-    current.onmessage = event => {
-      if (socket !== current) return;
-      void receive(current, String(event.data)).catch(error => { status = { state: 'error', message: String(error) }; });
-    };
-    current.onerror = () => { /* close 事件统一处理重连。 */ };
-    current.onclose = () => {
-      if (socket !== current) return;
-      socket = undefined;
-      connectedService={canManage:false};
-      activities.clear();
-      cancelOperations();
-      if (heartbeat) clearInterval(heartbeat);
-      if (handshake) clearTimeout(handshake);
-      if (status.state !== 'error') status = { state: 'offline', message: '服务尚未连接，将自动重试。请核对地址、网络及服务器证书。' };
-      retry = setTimeout(() => void connect(), retryMs);
-      retryMs = Math.min(retryMs * 2, 30000);
-    };
-  } finally { connecting = false; }
-}
-
-async function connected(current: WebSocket, capabilities: string[],frame:JsonObject) {
-  if (handshake) clearTimeout(handshake);
-  compatibleServer = EXTENSION_REQUIRES_SERVER.every(item => capabilities.includes(item));
-  const release=frame.extensionRelease as {version?:unknown;versionName?:unknown}|undefined;
-  connectedService={canManage:frame.canManage===true,...(typeof frame.serviceId==='string'?{serviceId:frame.serviceId}:{}),...(typeof release?.version==='string'&&typeof release.versionName==='string'?{extensionRelease:{version:release.version,versionName:release.versionName}}:{})};
-  status = compatibleServer ? { state: 'connected', message: '已连接服务' } : { state: 'error', message: '服务与扩展版本不兼容：更新两者为同一版本，或刷新回滚后的扩展。' }; retryMs = 1000;
-  if (heartbeat) clearInterval(heartbeat);
-  heartbeat = setInterval(() => { if (current.readyState === WebSocket.OPEN) current.send(JSON.stringify({ type: 'ping' })); }, 20000);
-  await chrome.action.setBadgeText({ text: 'ON' });
-  await chrome.action.setBadgeBackgroundColor({ color: '#1d2fe0' });
-  await updateActivity();
-}
-
-async function receive(current: WebSocket, raw: string) {
-  const frame = JSON.parse(raw) as JsonObject;
-  const bridge = bridges.get(current);
-  if (!bridge) return;
-  if (!bridge.ready) {
-    // 握手阶段只处理握手帧；握手完成前不会执行任何命令。
-    const step = await bridge.receive(frame);
-    if (socket !== current) return;
-    if (step.kind === 'send') current.send(step.frame);
-    else if (step.kind === 'ready') await connected(current, step.capabilities,frame);
-    else { status = { state: 'error', message: step.message }; retryMs = 30000; current.close(); }
-    return;
-  }
-  if (frame.type === 'rejected') {
-    status = { state: 'error', message: String(frame.message) }; retryMs = 30000;
-    current.close();
-  } else if (frame.type === 'command') {
-    const command = frame as unknown as WireCommand;
-    if (command.operation === 'profile.pause') {
-      await changeSettings(config => {
-        if (socket !== current) throw new BrowserError('CANCELLED', '连接已变化，未修改新连接的设置。', { phase: 'precondition', outcome: 'not_dispatched' });
-        config.enabled = false;
-      });
-      current.send(JSON.stringify({ type: 'result', id: command.id, result: { paused: true, resume: '请在此配置的扩展里点击继续连接。' } }));
-      await pauseFromBrowser('agent'); return;
+    if (!grouping) {
+      activities.set(command.id, { operation: command.operation, tabId, startedAt: new Date().toISOString(), service: link.address });
+      void updateActivity().catch(() => {});
     }
-    let result: unknown;
-    let error: ReturnType<typeof errorInfo> | undefined;
-    // 标签组命令是几毫秒的协调，管理页还会轮询，不能让徽标闪动，也不算 Agent 在操作。
-    const grouping = command.operation.startsWith('group.');
-    try {
-      if (!grouping) {
-        activities.set(command.id, { operation: command.operation, tabId: command.args.tabId as number | undefined, startedAt: new Date().toISOString() });
-        void updateActivity().catch(() => {});
-      }
-      // 服务和浏览器常在两台电脑上，时钟不一定一致，到期时间按收到命令时的本机时钟算；旧服务只发 deadline。
-      const deadline = typeof command.timeoutMs === 'number' ? Date.now() + command.timeoutMs : command.deadline;
-      if (Date.now() > deadline) throw new BrowserError('DEADLINE_EXCEEDED','命令已过期，未执行。',{phase:'precondition',outcome:'not_dispatched'});
-      if (!compatibleServer) throw new BrowserError('SERVICE_UPDATE_REQUIRED','当前扩展的执行修复需要新版服务；请更新服务或刷新回滚后的扩展，未执行动作。',{phase:'precondition',outcome:'not_dispatched'});
-      if (command.operation === 'profile.rename') {
-        const config = await changeSettings(config => {
-          if (socket !== current) throw new BrowserError('CANCELLED', '连接已变化，未修改新连接的设置。', { phase: 'precondition', outcome: 'not_dispatched' });
-          config.label = String(command.args.label);
-        });
-        result = { label: config.label };
-      } else if(command.operation==='downloads.file.read'){
-        const id=command.args.downloadId,offset=command.args.offset,length=command.args.length;
-        if(!Number.isSafeInteger(id)||Number(id)<0||!Number.isSafeInteger(offset)||Number(offset)<0||!Number.isSafeInteger(length)||Number(length)<1||Number(length)>FILE_CHUNK_BYTES)throw new BrowserError('FILE_TRANSFER_CHUNK','下载读取范围无效。',{phase:'precondition',outcome:'not_dispatched'});
-        const download=(await chrome.downloads.search({id:Number(id)}))[0];
-        if(!download||download.id!==id||download.state!=='complete'||download.exists===false||download.error)throw new BrowserError('FILE_DOWNLOAD_NOT_READY','此浏览器中的下载尚未完成或已不可用。',{phase:'precondition',outcome:'not_dispatched'});
-        const config=await settings();let response;
-        try{response=await chrome.runtime.sendNativeMessage(`com.saltedfish.settings.p${config.port}`,{action:'read-download',path:download.filename,offset,length,...(command.args.snapshot?{snapshot:command.args.snapshot}:{})});}
-        catch{throw new BrowserError('BROWSER_HELPER_REQUIRED','导出浏览器电脑上的下载文件需要可选的 SaltedFish 本机助手。普通网页操作不受影响。',{phase:'precondition',outcome:'not_dispatched'});}
-        if(!response?.ok||!response.file){const code=['LOCAL_FILE_ACCESS_DENIED','LOCAL_FILE_CHANGED'].includes(response?.error?.code)?response.error.code:'BROWSER_HELPER_REQUIRED';throw new BrowserError(code,code==='LOCAL_FILE_CHANGED'?'下载文件已变化，请先核对。':code==='LOCAL_FILE_ACCESS_DENIED'?'下载文件不在本机助手允许读取的目录中。':'请安装或更新浏览器电脑上的 SaltedFish 本机助手后重试。',{phase:'precondition',outcome:'not_dispatched'});}
-        const currentDownload=(await chrome.downloads.search({id:Number(id)}))[0];if(currentDownload?.filename!==download.filename||currentDownload.state!=='complete'||currentDownload.exists===false)throw new BrowserError('LOCAL_FILE_CHANGED','下载记录在读取期间变化。',{phase:'precondition',outcome:'not_dispatched'});
-        result=response.file;
-      } else if (command.operation === 'tab.recover') {
-        if (isTabBusy(Number(command.args.tabId))) throw new Error('标签页仍有未结束的操作，暂时不能恢复。');
-        result = { idle: true };
-      } else if (grouping) result = await groupCommand(command.operation, command.args);
-      else result = await execute(command.operation, command.args, deadline, command.id);
-    } catch (reason) { error = errorInfo(reason); }
-    if (!grouping) { activities.delete(command.id); void updateActivity().catch(() => {}); }
-    if (current.readyState === WebSocket.OPEN) current.send(JSON.stringify({ type: 'result', id: command.id, result, error }));
-  }
+    // 服务和浏览器常在两台电脑上，时钟不一定一致，到期时间按收到命令时的本机时钟算；旧服务只发 deadline。
+    const deadline = typeof command.timeoutMs === 'number' ? Date.now() + command.timeoutMs : command.deadline;
+    if (Date.now() > deadline) throw new BrowserError('DEADLINE_EXCEEDED','命令已过期，未执行。',{phase:'precondition',outcome:'not_dispatched'});
+    if (!link.compatible) throw new BrowserError('SERVICE_UPDATE_REQUIRED','当前扩展的执行修复需要新版服务；请更新服务或刷新回滚后的扩展，未执行动作。',{phase:'precondition',outcome:'not_dispatched'});
+    if (command.operation === 'profile.rename') {
+      const config = await changeSettings(config => { if (!call.live()) throw changed(); config.label = String(command.args.label); });
+      // 名称是这个浏览器的，别的服务也跟着改；旧版服务不认这个事件，下次重连时更新。
+      for (const other of links.values()) if (other !== link) other.event('bridge.renamed', { label: config.label });
+      result = { label: config.label };
+    } else if(command.operation==='downloads.file.read'){
+      const id=command.args.downloadId,offset=command.args.offset,length=command.args.length;
+      if(!Number.isSafeInteger(id)||Number(id)<0||!Number.isSafeInteger(offset)||Number(offset)<0||!Number.isSafeInteger(length)||Number(length)<1||Number(length)>FILE_CHUNK_BYTES)throw new BrowserError('FILE_TRANSFER_CHUNK','下载读取范围无效。',{phase:'precondition',outcome:'not_dispatched'});
+      const download=(await chrome.downloads.search({id:Number(id)}))[0];
+      if(!download||download.id!==id||download.state!=='complete'||download.exists===false||download.error)throw new BrowserError('FILE_DOWNLOAD_NOT_READY','此浏览器中的下载尚未完成或已不可用。',{phase:'precondition',outcome:'not_dispatched'});
+      const config=await settings();let response;
+      try{response=await chrome.runtime.sendNativeMessage(`com.saltedfish.settings.p${config.port}`,{action:'read-download',path:download.filename,offset,length,...(command.args.snapshot?{snapshot:command.args.snapshot}:{})});}
+      catch{throw new BrowserError('BROWSER_HELPER_REQUIRED','导出浏览器电脑上的下载文件需要可选的 SaltedFish 本机助手。普通网页操作不受影响。',{phase:'precondition',outcome:'not_dispatched'});}
+      if(!response?.ok||!response.file){const code=['LOCAL_FILE_ACCESS_DENIED','LOCAL_FILE_CHANGED'].includes(response?.error?.code)?response.error.code:'BROWSER_HELPER_REQUIRED';throw new BrowserError(code,code==='LOCAL_FILE_CHANGED'?'下载文件已变化，请先核对。':code==='LOCAL_FILE_ACCESS_DENIED'?'下载文件不在本机助手允许读取的目录中。':'请安装或更新浏览器电脑上的 SaltedFish 本机助手后重试。',{phase:'precondition',outcome:'not_dispatched'});}
+      const currentDownload=(await chrome.downloads.search({id:Number(id)}))[0];if(currentDownload?.filename!==download.filename||currentDownload.state!=='complete'||currentDownload.exists===false)throw new BrowserError('LOCAL_FILE_CHANGED','下载记录在读取期间变化。',{phase:'precondition',outcome:'not_dispatched'});
+      result=response.file;
+    } else if (command.operation === 'tab.recover') {
+      if (isTabBusy(Number(command.args.tabId))) throw new Error('标签页仍有未结束的操作，暂时不能恢复。');
+      result = { idle: true };
+    } else if (grouping) result = await groupReply(link, command.operation, command.args);
+    else {
+      if (tabId !== undefined) await useTab(link, command.operation, command.args, tabId);
+      result = await execute(command.operation, command.args, deadline, command.id, epoch);
+      if (command.operation === 'tabs.create' && typeof (result as JsonObject)?.tabId === 'number') tabUsers.set((result as { tabId: number }).tabId, new Map([[link.address, Date.now()]]));
+    }
+  } catch (reason) { error = errorInfo(reason); }
+  if (!grouping) { activities.delete(command.id); void updateActivity().catch(() => {}); }
+  call.reply({ type: 'result', id: command.id, result, error });
+}
+// 不再连某个服务：它的标签组全部解散，只有它用过的标签页断开调试。
+async function leaveService(service: string) {
+  await dissolveGroups({ service }).catch(() => {});
+  const only: number[] = [];
+  for (const [tabId, users] of tabUsers) if (users.delete(service) && !users.size) { tabUsers.delete(tabId); only.push(tabId); }
+  await detachTabs(only);
+}
+async function summaryOf(config: Settings, link: ServiceLink) {
+  const url=new URL(link.address+'/extension/agents');url.searchParams.set('profileId',config.profileId);url.searchParams.set('instanceId',instanceId);if(link.credentials.pairingId)url.searchParams.set('pairingId',link.credentials.pairingId);
+  const response=await fetch(url,{headers:{authorization:'Bearer '+link.credentials.token},redirect:'error',cache:'no-store',signal:AbortSignal.timeout(5000)});
+  if(!response.ok)throw new Error(response.status===404?'服务尚不支持Agent摘要，请更新服务。':response.status===401||response.status===403?'浏览器配对已失效或无权读取此摘要。':'暂时无法读取Agent连接。');
+  if((await settings()).profileId!==config.profileId||links.get(link.address)!==link)throw new Error('连接已变化，请稍后重试。');return await response.json() as JsonObject;
 }
 
 chrome.runtime.onMessage.addListener((message: JsonObject, sender, respond) => {
   if (sender.id !== chrome.runtime.id) return;
   void (async () => {
     if (message.type === 'settings.get') {
-      const config = await settings();
-      return { settings: { ...config,serviceUrl:address(config), token: undefined,managerToken:undefined },serviceKnown:!!config.serviceUrl,status,service:connectedService, instanceId, activities: [...activities.values()] };
+      const config = await settings(), release = newestRelease(), service = links.get(address(config))?.service ?? { canManage: false };
+      // 界面按服务列出来；密钥一律不给设置页。
+      const services = connections(config).map((item, index) => { const link = links.get(item.serviceUrl); return { address: item.serviceUrl, primary: index === 0, name: serviceName(config, item.serviceUrl), ...(item.machine ? { machine: item.machine } : {}), status: idle ?? link?.status ?? { state: 'starting', message: '' }, canManage: link?.service.canManage === true }; });
+      return { settings: { ...config,serviceUrl:address(config), token: undefined,managerToken:undefined,others:undefined },serviceKnown:!!config.serviceUrl,status:statusOf(config),service:{...service,...(release?{extensionRelease:{version:release.version,versionName:release.versionName}}:{})},services, instanceId, activities: [...activities.values()] };
     }
     if(message.type==='service.summary'){
-      const config=await settings();if(status.state!=='connected')throw new Error('浏览器尚未连接服务。');
-      const url=new URL(address(config)+'/extension/agents');url.searchParams.set('profileId',config.profileId);url.searchParams.set('instanceId',instanceId);if(config.pairingId)url.searchParams.set('pairingId',config.pairingId);
-      const response=await fetch(url,{headers:{authorization:'Bearer '+config.token},redirect:'error',cache:'no-store',signal:AbortSignal.timeout(5000)});
-      if(!response.ok)throw new Error(response.status===404?'服务尚不支持Agent摘要，请更新服务。':response.status===401||response.status===403?'浏览器配对已失效或无权读取此摘要。':'暂时无法读取Agent连接。');
-      if((await settings()).profileId!==config.profileId||address(await settings())!==address(config))throw new Error('连接已变化，请稍后重试。');return await response.json();
+      const config=await settings(),online=[...links.values()].filter(link=>link.ready);if(!online.length)throw new Error('浏览器尚未连接服务。');
+      const replies=await Promise.all(online.map(link=>summaryOf(config,link).then(data=>({link,data,error:undefined}),(error:unknown)=>({link,data:undefined,error}))));
+      const main=replies.find(reply=>reply.link.address===address(config))??replies[0]!;
+      if(connections(config).length===1){if(main.error)throw main.error;return main.data;}
+      // 几个服务的合在一起，每一项写明是哪台；一台读不到不影响别的。
+      const good=replies.filter(reply=>reply.data?.profileId===config.profileId);if(!good.length)throw main.error??new Error('暂时无法读取Agent连接。');
+      const merged=(key:'agents'|'groups')=>good.flatMap(({link,data})=>(Array.isArray(data![key])?data![key] as JsonObject[]:[]).map(item=>({...item,service:serviceName(config,link.address)})));
+      return{...(main.data??good[0]!.data),agents:merged('agents'),groups:merged('groups'),versions:Object.fromEntries(good.map(({link,data})=>[link.address,data!.version])),unread:replies.filter(reply=>!good.includes(reply as typeof good[number])).map(reply=>serviceName(config,reply.link.address))};
     }
     if(message.type==='extension.update.offer'){
       if(STORE_BUILD)throw new Error('应用商店版由 Chrome 自动更新。');
-      const config=await settings();if(status.state!=='connected')throw new Error('连上服务后才能更新。');if(activities.size||hasActiveOperations())throw new Error('Agent 正在操作，结束后再更新。');
-      const nonce=newNonce(),base=address(config),url=new URL(base+'/extension/update');url.searchParams.set('profileId',config.profileId);url.searchParams.set('instanceId',instanceId);url.searchParams.set('nonce',nonce);if(config.pairingId)url.searchParams.set('pairingId',config.pairingId);
-      const response=await fetch(url,{headers:{authorization:'Bearer '+config.token},redirect:'error',cache:'no-store',signal:AbortSignal.timeout(10000)});
+      const config=await settings(),link=newestRelease()?.link??[...links.values()].find(item=>item.ready);if(!link)throw new Error('连上服务后才能更新。');if(activities.size||hasActiveOperations())throw new Error('Agent 正在操作，结束后再更新。');
+      const nonce=newNonce(),base=link.address,url=new URL(base+'/extension/update');url.searchParams.set('profileId',config.profileId);url.searchParams.set('instanceId',instanceId);url.searchParams.set('nonce',nonce);if(link.credentials.pairingId)url.searchParams.set('pairingId',link.credentials.pairingId);
+      const response=await fetch(url,{headers:{authorization:'Bearer '+link.credentials.token},redirect:'error',cache:'no-store',signal:AbortSignal.timeout(10000)});
       if(!response.ok)throw new Error(response.status===404?'这个服务还不支持一键更新，请先升级服务。':'暂时拿不到更新信息，请稍后重试。');
       const offer=await response.json() as {version?:unknown;versionName?:unknown;sha256?:unknown;proof?:unknown};
-      if(typeof offer.version!=='string'||typeof offer.sha256!=='string'||typeof offer.proof!=='string'||!sameProof(offer.proof,await extensionUpdateProof(config.token,config.profileId,nonce,offer.version,offer.sha256)))throw new Error('更新信息校验失败，已停止，文件没有改动。');
+      if(typeof offer.version!=='string'||typeof offer.sha256!=='string'||typeof offer.proof!=='string'||!sameProof(offer.proof,await extensionUpdateProof(link.credentials.token,config.profileId,nonce,offer.version,offer.sha256)))throw new Error('更新信息校验失败，已停止，文件没有改动。');
       return{version:offer.version,versionName:String(offer.versionName||offer.version),sha256:offer.sha256,serviceUrl:base};
     }
     if(message.type==='group.show')return await showGroup(Number(message.groupId));
@@ -278,12 +320,13 @@ chrome.runtime.onMessage.addListener((message: JsonObject, sender, respond) => {
       setTimeout(()=>chrome.runtime.reload(),100);return{restarting:true};
     }
     if(message.type==='service.open'){
-      const config=await settings(),target=settingsTarget(typeof message.target==='string'?message.target:'overview');if(target===null)throw new Error('设置目标无效。');const base=address(config);
-      if(config.pairingId&&config.managerToken&&connectedService.canManage){
-        const response=await fetch(base+'/extension/session-code',{method:'POST',headers:{authorization:'Bearer '+config.managerToken,'content-type':'application/json'},body:JSON.stringify({pairingId:config.pairingId,profileId:config.profileId,instanceId,target}),redirect:'error',signal:AbortSignal.timeout(5000)});
-        if(!response.ok)throw new Error('管理授权不可用，请在服务管理页重新授权或登录。');const data=await response.json();const latest=await settings();if(latest.profileId!==config.profileId||latest.pairingId!==config.pairingId||address(latest)!==base)throw new Error('连接已变化，请重新打开管理页。');return{ok:true,url:data.url,authenticated:true};
+      const config=await settings(),target=settingsTarget(typeof message.target==='string'?message.target:'overview');if(target===null)throw new Error('设置目标无效。');
+      const chosen=connections(config).find(item=>item.serviceUrl===(message.serviceUrl??address(config)));if(!chosen)throw new Error('没有连着这个服务。');const base=chosen.serviceUrl;
+      if(chosen.pairingId&&chosen.managerToken&&links.get(base)?.service.canManage){
+        const response=await fetch(base+'/extension/session-code',{method:'POST',headers:{authorization:'Bearer '+chosen.managerToken,'content-type':'application/json'},body:JSON.stringify({pairingId:chosen.pairingId,profileId:config.profileId,instanceId,target}),redirect:'error',signal:AbortSignal.timeout(5000)});
+        if(!response.ok)throw new Error('管理授权不可用，请在服务管理页重新授权或登录。');const data=await response.json();const latest=await settings();if(latest.profileId!==config.profileId||!connections(latest).some(item=>item.serviceUrl===base&&item.pairingId===chosen.pairingId))throw new Error('连接已变化，请重新打开管理页。');return{ok:true,url:data.url,authenticated:true};
       }
-      if(!config.pairingId&&base===`http://127.0.0.1:${config.port}`&&typeof chrome.runtime.sendNativeMessage==='function'){
+      if(!chosen.pairingId&&base===`http://127.0.0.1:${config.port}`&&typeof chrome.runtime.sendNativeMessage==='function'){
         try{const result=await chrome.runtime.sendNativeMessage(`com.saltedfish.settings.p${config.port}`,{action:'open-settings',target});if(result?.ok)return{...result,authenticated:true};}catch{/* 本机助手可选，未安装时正常打开当前服务登录页。 */}
       }
       // 走到这里只能直接打开地址；连不上就不开，免得落到浏览器的报错页。
@@ -306,13 +349,44 @@ chrome.runtime.onMessage.addListener((message: JsonObject, sender, respond) => {
       const enabled = message.enabled === true, config = await changeSettings(next => { next.autoResume = enabled; if (!enabled) delete next.resumeAt; });
       return { saved: true, autoResume: config.autoResume === true };
     }
+    // 再连一个服务：别的电脑上的 Agent 也能用这个浏览器。原来的连接不断。
+    if (message.type === 'service.add') {
+      if (typeof message.connectionCode !== 'string') throw new Error('浏览器配对码格式无效。');
+      const added = parseBrowserConnection(message.connectionCode.trim());
+      await changeSettings(next => {
+        if (!next.token) throw new Error('先连上第一个服务，再加别的。');
+        if (added.profileId && added.profileId !== next.profileId) throw new Error('此配对属于另一浏览器，当前浏览器身份没有改变。');
+        const fresh = { serviceUrl: added.serviceUrl, pairingId: added.pairingId, token: added.token, ...(added.managerToken ? { managerToken: added.managerToken } : {}) };
+        // 已经连着的服务再粘一次配对码，是换新配对，不是多一条。
+        if (added.serviceUrl === address(next)) { delete next.managerToken; Object.assign(next, fresh); }
+        else if (next.others?.some(item => item.serviceUrl === added.serviceUrl)) next.others = next.others.map(item => item.serviceUrl === added.serviceUrl ? { ...fresh, ...(item.machine ? { machine: item.machine } : {}) } : item);
+        else { if (connections(next).length >= MAX_SERVICES) throw new Error(`最多同时连 ${MAX_SERVICES} 个服务，先断开不用的。`); next.others = [...next.others ?? [], fresh]; }
+        if (added.label && next.label === defaultLabel(next.profileId)) next.label = added.label;
+      });
+      await connect(); return { saved: true, serviceUrl: added.serviceUrl };
+    }
+    // 断开一个服务：停掉它派来的操作，解散它的标签组，标签页留着；别的服务不受影响。
+    if (message.type === 'service.remove') {
+      const target = String(message.serviceUrl);
+      const config = await changeSettings(next => {
+        const all = connections(next);
+        if (!all.some(item => item.serviceUrl === target)) throw new Error('没有连着这个服务。');
+        if (all.length === 1) throw new Error('只连着这一个服务，不能断开；要换服务，在“连接设置”里粘贴新的配对码。');
+        next.protectedServices = [...new Set([...(next.protectedServices || []), target])].slice(-32);
+        if (address(next) === target) { const [first, ...rest] = next.others!; delete next.managerToken; delete next.machine; Object.assign(next, first); next.others = rest; }
+        else next.others = next.others!.filter(item => item.serviceUrl !== target);
+      });
+      const link = links.get(target); if (link) dropLink(link);
+      await leaveService(target); if (config.enabled) { syncLinks(config); await updateActivity(); }
+      return { removed: true };
+    }
     if (message.type === 'settings.save') {
       // 配对密钥是握手 HMAC 的 key，必须与本机服务生成的字符串完全一致：64 位小写十六进制（弹窗已在提交前规范化）。
       // 后台自己把关，不依赖弹窗：带了 token 字段就必须合格，否则整条保存都不执行并明确报错，既不静默丢弃也不写入无效密钥。
       if (message.token !== undefined && !(typeof message.token === 'string' && PAIRING_KEY.test(message.token))) return { error: '配对密钥应是 64 位十六进制字符（0-9、a-f，须为小写）；这次没有保存任何设置。' };
       // 多个设置页同时提交时串行更新，旧身份确认不能覆盖已完成的重建。
       const update = settingsUpdates.then(async () => {
-        const config = { ...await settings() };
+        const previous = await settings(), config = { ...previous }, before = address(config);
         if(message.connectionCode!==undefined){
           if(typeof message.connectionCode!=='string')throw new Error('浏览器配对码格式无效。');
           if(activities.size||hasActiveOperations())throw new Error('浏览器仍有操作进行中，请结束操作后更换服务。');
@@ -321,7 +395,9 @@ chrome.runtime.onMessage.addListener((message: JsonObject, sender, respond) => {
           if(config.token&&connection.profileId&&connection.profileId!==config.profileId)throw new Error('此配对属于另一浏览器，当前浏览器身份没有改变。');
           if(typeof message.serviceUrl==='string'&&message.serviceUrl.trim()&&serviceAddress(message.serviceUrl.trim())!==connection.serviceUrl)throw new Error('服务地址与配对码不一致，请核对目标服务。');
           config.protectedServices=[...new Set([...(config.protectedServices||[]),address(config)])].slice(-32);
-          config.serviceUrl=connection.serviceUrl;config.pairingId=connection.pairingId;config.token=connection.token;config.managerToken=connection.managerToken;
+          config.serviceUrl=connection.serviceUrl;config.pairingId=connection.pairingId;config.token=connection.token;config.managerToken=connection.managerToken;delete config.machine;
+          // 换成的这个服务原来是另外连着的，就不留两条。
+          if(config.others)config.others=config.others.filter(item=>item.serviceUrl!==connection.serviceUrl);
           // 管理页填的名称只替换自动生成的名称，用户在扩展里改过的不动。
           if(connection.label&&config.label===defaultLabel(config.profileId))config.label=connection.label;
           if(connection.profileId)config.profileId=connection.profileId;
@@ -340,15 +416,23 @@ chrome.runtime.onMessage.addListener((message: JsonObject, sender, respond) => {
         if (typeof message.token === 'string') config.token = message.token;
         // 用户自己暂停：断开前告诉服务原因；继续连接时清掉暂停记录。
         if (typeof message.enabled === 'boolean') { if (config.enabled && !message.enabled) { config.pausedReason = 'user'; emit('bridge.paused', { reason: 'user' }); } if (message.enabled) { delete config.pausedReason; delete config.resumeAt; } config.enabled = message.enabled; }
-        if (message.resetIdentity === true) {config.profileId = crypto.randomUUID();if(config.pairingId){delete config.pairingId;delete config.managerToken;config.token='';}}
+        if (message.resetIdentity === true) {config.profileId = crypto.randomUUID();if(config.pairingId){delete config.pairingId;delete config.managerToken;config.token='';}
+          // 别的服务的配对也绑着原身份，一起作废，要重新配对。
+          if(config.others){config.protectedServices=[...new Set([...(config.protectedServices||[]),...config.others.map(item=>item.serviceUrl)])].slice(-32);delete config.others;}}
         await chrome.storage.local.set({ settings: config });
         settingsPromise = Promise.resolve(config);
         if (retry) clearTimeout(retry);
-        if (heartbeat) clearInterval(heartbeat);
-        if (handshake) clearTimeout(handshake);
-        const old = socket; socket = undefined; old?.close();
-        cancelOperations();
-        if (!config.enabled) await detachAll();
+        // 名称、身份、开关要重新握手告诉每个服务，全部重连；只动了主服务的连接，别的电脑正在做的不停。
+        const after = address(config), everyone = !config.enabled || config.label !== previous.label || config.profileId !== previous.profileId;
+        for (const link of [...links.values()]) if (everyone || link.address === before || link.address === after) dropLink(link);
+        if (everyone) cancelOperations();
+        const kept = connections(config).filter(item => item.token).map(item => item.serviceUrl), left = connections(previous).map(item => item.serviceUrl).filter(item => !kept.includes(item));
+        if (after !== before && kept.includes(after) && !connections(previous).some(item => item.serviceUrl === after)) {
+          // 用过的标签页也改记到新地址，页面里的事件接着发。
+          for (const users of tabUsers.values()) { const at = users.get(before); if (at !== undefined && users.delete(before)) users.set(after, at); }
+          await moveService(before, after).catch(() => {});
+        } else for (const service of left) await leaveService(service);
+        if (!config.enabled) await releaseBrowser();
         await chrome.action.setBadgeText({ text: config.enabled ? '' : 'OFF' });
         await connect(); return { saved: true, profileId: config.profileId };
       });

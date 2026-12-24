@@ -359,7 +359,7 @@ export async function startServer(config: Config, options: { setup?: SetupOption
           if(socket.readyState!==1)return;
           service.broker.connect({...auth.profile,connectionType:pairingId?'direct':'legacy',sameMachine:!!pairingId&&browserOnServiceMachine(request.socket.remoteAddress,request.socket.localAddress,auth.profile.userAgent)}, socket); profileId = auth.profile.id; service.state.rememberProfile(auth.profile);
           preAuth.get(request)?.stop(); clearTimeout(timer); stage = 'ready';
-          socket.send(JSON.stringify({ type: 'ready', capabilities: SERVER_CAPABILITIES,serviceUrl:network.publicUrl,serviceId:serviceIdentity(config),unified:true,adminOrigins:[...origins],canManage:!!pairingId&&pairings.managerActive(pairingId),...(packagedExtension?{extensionRelease:packagedExtension}:{}) }));
+          socket.send(JSON.stringify({ type: 'ready', capabilities: SERVER_CAPABILITIES,serviceUrl:network.publicUrl,serviceId:serviceIdentity(config),serviceMachine:os.hostname(),unified:true,adminOrigins:[...origins],canManage:!!pairingId&&pairings.managerActive(pairingId),...(packagedExtension?{extensionRelease:packagedExtension}:{}) }));
         } else throw new Error('握手尚未完成。');
       } catch (error) {
         refuse(errorInfo(error).message);

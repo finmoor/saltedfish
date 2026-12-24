@@ -144,7 +144,7 @@ export function groupCard(group, options = {}) {
   const card = node('article', undefined, 'agent-card agent-compact group-card'); card.dataset.groupId = String(group.groupId);
   const identity = node('div', undefined, 'group-identity'), dot = node('span', undefined, `group-dot ${group.color || 'grey'}`), text = node('div'); dot.setAttribute('aria-hidden', 'true');
   text.append(node('h4', [options.profileName, group.title].filter(Boolean).join(' · ')));
-  text.append(node('p', [`会话 ${group.sessionId}`, sessionClient(group.session), group.online ? '在线' : '已断开', group.session?.local ? '在服务这台电脑上' : ''].filter(Boolean).join(' · '), 'group-session'));
+  text.append(node('p', [`会话 ${group.sessionId}`, sessionClient(group.session), group.online ? '在线' : '已断开', group.session?.local ? group.service ? `在 ${group.service} 上` : '在服务这台电脑上' : ''].filter(Boolean).join(' · '), 'group-session'));
   text.append(node('p', [`${group.tabs.length} 个标签页`, group.lastUsedAt ? `上次操作 ${moment(group.lastUsedAt)}` : ''].filter(Boolean).join(' · '), 'group-usage'));
   identity.append(dot, text);
   const connection = groupState(group), state = node('div', undefined, 'agent-connection'), badge = node('span', connection.label, `agent-state ${connection.tone}`); badge.title = connection.detail; state.append(badge);
