@@ -71,13 +71,13 @@ test('11-08 反馈：locator.inside 一步点候选、上传按旁边的文字�
   }finally{await page.close();await rm(directory,{recursive:true,force:true});}
  });
 
- await t.test('只读：closest、matches 被拦时，提示里的等价写法照抄就能过',async()=>{
+ await t.test('只读：closest、matches 在 158 以前被拦，提示里的等价写法照抄就能过；159 起直接能用',async()=>{
   const {call,raw}=await h.open();
   const blocked=await raw('chrome_evaluate',{expression:"document.querySelector('#cover input').closest('[role=dialog]').id",readOnly:true});
-  assert.equal(blocked.error?.code,'SIDE_EFFECT_BLOCKED');assert.match(blocked.error!.message,/while\(e&&!all\.includes\(e\)\) e=e\.parentElement/);
+  if(h.chromeMajor>=159)assert.equal(blocked.data,'cover');else{assert.equal(blocked.error?.code,'SIDE_EFFECT_BLOCKED');assert.match(blocked.error!.message,/while\(e&&!all\.includes\(e\)\) e=e\.parentElement/);}
   assert.equal(await call('chrome_evaluate',{expression:"(()=>{const el=document.querySelector('#cover input'),all=[...document.querySelectorAll('[role=dialog]')];let e=el; while(e&&!all.includes(e)) e=e.parentElement;return e&&e.id;})()",readOnly:true}),'cover');
   const matched=await raw('chrome_evaluate',{expression:"document.querySelector('#save').matches('button')",readOnly:true});
-  assert.match(matched.error!.message,/\(el\.parentNode\|\|document\)\.querySelectorAll/);
+  if(h.chromeMajor>=159)assert.equal(matched.data,true);else assert.match(matched.error!.message,/\(el\.parentNode\|\|document\)\.querySelectorAll/);
   assert.equal(await call('chrome_evaluate',{expression:"(()=>{const el=document.querySelector('#save');return [...(el.parentNode||document).querySelectorAll('button')].includes(el);})()",readOnly:true}),true);
  });
 

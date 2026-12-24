@@ -81,11 +81,11 @@ test('ERP 反馈：悬停挪位置的勾选框、beforeunload、等待超时的�
   }finally{await page.close();}
  });
 
- await t.test('只读脚本：getClientRects 被拦，建议换 getBoundingClientRect，照改能过',async()=>{
+ await t.test('只读脚本：getClientRects 在 158 以前被拦，建议换 getBoundingClientRect，照改能过；159 起直接能用',async()=>{
   const {page,call,raw}=await h.open();
   try{
    const blocked=await raw('chrome_evaluate',{expression:"document.querySelector('#hidden-file').getClientRects().length",readOnly:true});
-   assert.equal(blocked.error?.code,'SIDE_EFFECT_BLOCKED');assert.match(blocked.error!.message,/getBoundingClientRect/);
+   if(h.chromeMajor>=159)assert.equal(blocked.data,0);else{assert.equal(blocked.error?.code,'SIDE_EFFECT_BLOCKED');assert.match(blocked.error!.message,/getBoundingClientRect/);}
    assert.equal(await call('chrome_evaluate',{expression:"document.querySelector('#hidden-file').getBoundingClientRect().width",readOnly:true}),0);
    // 反馈里那段写法本身（Array.from、箭头函数、对象字面量、offsetWidth）都能过。
    const listed=await call('chrome_evaluate',{expression:"Array.from(document.querySelectorAll('input')).map((e,i)=>({i,id:e.id,visible:!!(e.offsetWidth||e.offsetHeight)}))",readOnly:true});

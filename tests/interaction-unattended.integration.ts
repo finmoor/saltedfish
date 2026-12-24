@@ -120,7 +120,7 @@ test('无人值守需求：冻结的淡入下拉、容器点击、选下拉项�
    const editor=await call('chrome_find',{locator:{role:'textbox',name:'正文'}});assert.equal(editor.totalElements,1);
    await call('chrome_action',{action:'fill',ref:editor.elements[0].ref,text:'今天的标题'});assert.equal(await page.$eval('#editor',e=>e.textContent),'今天的标题');
    const blocked=await raw('chrome_evaluate',{expression:"document.getElementById('editor').textContent",readOnly:true});
-   assert.equal(blocked.error?.code,'SIDE_EFFECT_BLOCKED');assert.match(blocked.error!.message,/querySelector/);
+   if(h.chromeMajor>=159)assert.equal(blocked.data,'今天的标题');else{assert.equal(blocked.error?.code,'SIDE_EFFECT_BLOCKED');assert.match(blocked.error!.message,/querySelector/);}
    assert.equal(await call('chrome_evaluate',{expression:"document.querySelector('#editor').textContent",readOnly:true}),'今天的标题','照建议改写后能过');
   }finally{await page.close();}
  });

@@ -27,7 +27,7 @@ import { FILE_MAX_BYTES, BROWSER_UPLOAD_BYTES } from './file-limits.js';
 import { IMAGE_OUTPUT, TEXT_OUTPUT, resolveOutputFile, writeOutputFile, type OutputTarget } from './output-files.js';
 import { jobFinishedExpression, jobStatusExpression } from './page-jobs.js';
 import { loadMark, starvedHint } from './host-load.js';
-import { staleCodeHint } from '../ui/extension-version.js';
+import { extensionRefreshInstruction, staleCodeHint } from '../ui/extension-version.js';
 
 const MAX_INLINE_IMAGE_BYTES = 10 * 1024 * 1024;
 // 页面卡住：扩展已经断开这个标签页的调试，焦点模拟随之没了，不用再去关（再发只会再等一遍）。
@@ -473,7 +473,7 @@ export class BrowserService {
     }
     if (name === 'chrome_job_status') {
       const connection = broker.capture(profileId), id = String(args.jobId), target = args.savePath ? { path: String(args.savePath), overwrite: args.overwrite === true } : undefined;
-      if (!connection.info.capabilities?.includes(CAPABILITY.readOnlyEvalV1) || restricted && !connection.info.capabilities?.includes(CAPABILITY.adminOriginV1)) throw new BrowserError('EXTENSION_UPDATE_REQUIRED', '此配置的扩展尚不支持只读读取作业状态，请在 Chrome 扩展管理页刷新已更新的扩展。', NOT_DISPATCHED);
+      if (!connection.info.capabilities?.includes(CAPABILITY.readOnlyEvalV1) || restricted && !connection.info.capabilities?.includes(CAPABILITY.adminOriginV1)) throw new BrowserError('EXTENSION_UPDATE_REQUIRED', `读不了作业状态。${staleCodeHint(connection.info) || extensionRefreshInstruction(connection.info)}`, NOT_DISPATCHED);
       if (target) await resolveOutputFile(this.config, principal, target, TEXT_OUTPUT);
       const waitMs = Number(args.waitMs || 0);
       if (waitMs > 0) {
@@ -650,7 +650,7 @@ export class BrowserService {
     if (name === 'chrome_find' && (args.at !== undefined || args.cell !== undefined)) requiredCapabilities.push(CAPABILITY.interactionV11);
     if (restricted && args.tabId !== undefined && definition.operation) requiredCapabilities.push(CAPABILITY.adminOriginV1);
     if (name === 'chrome_batch' && (args.steps as any[]).some(step => step.operation === 'page.dialog')) requiredCapabilities.push(CAPABILITY.dialogControl);
-    if (requiredCapabilities.some(capability => !connection.info.capabilities?.includes(capability))) throw new BrowserError('EXTENSION_UPDATE_REQUIRED', `${staleCodeHint(connection.info) || '此配置的扩展尚不支持该功能，请在 Chrome 扩展管理页刷新已更新的扩展。'}未执行页面动作。`);
+    if (requiredCapabilities.some(capability => !connection.info.capabilities?.includes(capability))) throw new BrowserError('EXTENSION_UPDATE_REQUIRED', `${staleCodeHint(connection.info) || `现在的扩展在这个 Chrome 上做不了。${extensionRefreshInstruction(connection.info)}`}未执行页面动作。`);
     const needsFocus = needsViewportOperation(definition.operation, args);
     const focus = (enabled: boolean, timeoutMs = 5000) => broker.command(profileId, 'page.cdp', guarded({
       tabId, method: 'Emulation.setFocusEmulationEnabled', params: { enabled },

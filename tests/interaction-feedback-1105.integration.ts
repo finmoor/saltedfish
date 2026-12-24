@@ -36,9 +36,9 @@ test('11-05 反馈：页面换掉内置函数时 readOnly 点名、find 标出�
    assert.equal(blocked.error?.outcome,'not_dispatched');
    assert.equal(await page.evaluate(()=>(window as any).__calls),0,'补丁一次都没被调用：被拦在副作用之前，诊断也不调用它');
    assert.deepEqual(await call('chrome_evaluate',{expression:"(()=>{const q=s=>Array.from(document.querySelectorAll(s));return {title:q('#title')[0].value,tags:q('#editor span').map(e=>e.textContent)}})()",readOnly:true}),{title:'原标题',tags:['#识字启蒙']});
-   // 原生就拦的写法（closest）照旧按写法提示，不说页面换了什么。
-   const native=await raw('chrome_evaluate',{expression:"document.querySelector('.pick').closest('.cover').textContent",readOnly:true});
-   assert.equal(native.error?.code,'SIDE_EFFECT_BLOCKED');assert.match(native.error!.message,/closest 换成先取 const all=\[\.\.\.document\.querySelectorAll/);assert.doesNotMatch(native.error!.message,/换成了自己的 JS/);
+   // 原生就拦的写法照旧按写法提示，不说页面换了什么。
+   const native=await raw('chrome_evaluate',{expression:"Object.fromEntries([['a',document.querySelector('.pick').textContent]])",readOnly:true});
+   assert.equal(native.error?.code,'SIDE_EFFECT_BLOCKED');assert.match(native.error!.message,/Object\.fromEntries、Object\.assign 换成循环/);assert.doesNotMatch(native.error!.message,/换成了自己的 JS/);
    assert.equal(await page.evaluate(()=>(window as any).__calls),0);
   }finally{await page.close();}
  });

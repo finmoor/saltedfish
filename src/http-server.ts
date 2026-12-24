@@ -10,7 +10,7 @@ import { WebSocketServer, type RawData } from 'ws';
 import { z } from 'zod';
 import { BrowserService } from './service.js';
 import { projectDir, type Config } from './config.js';
-import { errorInfo, clipMessage, BrowserError, BRIDGE_PROTOCOL, BRIDGE_NONCE, BRIDGE_PROOF, SERVER_CAPABILITIES, REQUIRED_EXTENSION_CAPABILITY, type JsonObject, type WireReply } from './shared.js';
+import { errorInfo, clipMessage, BrowserError, BRIDGE_PROTOCOL, BRIDGE_NONCE, BRIDGE_PROOF, SERVER_CAPABILITIES, REQUIRED_EXTENSION_CAPABILITY, CAPABILITY, type JsonObject, type WireReply } from './shared.js';
 import { adminPrincipal, bridgeToken, bridgeProof, extensionUpdateProof, equalToken, isShortCode, AdminSessions } from './auth.js';
 import { VERSION, PROTOCOL_VERSION, STATE_VERSION } from './version.js';
 import { ClientSetup, setupClients, type SetupOptions } from './client-setup.js';
@@ -30,6 +30,7 @@ import {httpAgentConfigurations,MCP_NAME} from './client-config.js';
 import { clientCredential, type CredentialStore } from './client-credentials.js';
 import { browserOnServiceMachine } from './browser-upload.js';
 import { UPLOAD_FETCH_PATH } from './upload-fetch.js';
+import { readOnlyBroken } from '../ui/extension-version.js';
 
 // 桥接握手 v2：扩展先发随机 nonce（不带任何密钥和身份），服务用桥接令牌证明自己并回自己的 nonce，
 // 扩展验证通过后才发出身份和自己的证明。令牌从不在线上明文传输，旧版（明文 token）握手被明确拒绝。
@@ -357,7 +358,9 @@ export async function startServer(config: Config, options: { setup?: SetupOption
           stage='binding';
           if(pairingId){await pairings.bind(pairingId,auth.profile.id);if(!pairings.authorize(pairingId,auth.profile.id,token))throw new Error('配对已撤销。');connectionPairings.set(socket,pairingId);}
           if(socket.readyState!==1)return;
-          service.broker.connect({...auth.profile,connectionType:pairingId?'direct':'legacy',sameMachine:!!pairingId&&browserOnServiceMachine(request.socket.remoteAddress,request.socket.localAddress,auth.profile.userAgent)}, socket); profileId = auth.profile.id; service.state.rememberProfile(auth.profile);
+          // 只读执行一律失败的组合当它没有这个能力：用到时直接请用户更新扩展，免得 Agent 以为是表达式写错了。
+          const capabilities=readOnlyBroken(auth.profile)?auth.profile.capabilities?.filter(name=>name!==CAPABILITY.readOnlyEvalV1):auth.profile.capabilities;
+          service.broker.connect({...auth.profile,capabilities,connectionType:pairingId?'direct':'legacy',sameMachine:!!pairingId&&browserOnServiceMachine(request.socket.remoteAddress,request.socket.localAddress,auth.profile.userAgent)}, socket); profileId = auth.profile.id; service.state.rememberProfile(auth.profile);
           preAuth.get(request)?.stop(); clearTimeout(timer); stage = 'ready';
           socket.send(JSON.stringify({ type: 'ready', capabilities: SERVER_CAPABILITIES,serviceUrl:network.publicUrl,serviceId:serviceIdentity(config),serviceMachine:os.hostname(),unified:true,adminOrigins:[...origins],canManage:!!pairingId&&pairings.managerActive(pairingId),...(packagedExtension?{extensionRelease:packagedExtension}:{}) }));
         } else throw new Error('握手尚未完成。');

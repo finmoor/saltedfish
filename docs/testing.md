@@ -17,6 +17,8 @@ npx @puppeteer/browsers install chrome@stable --path ~/.cache/puppeteer
 
 测试会在 `~/.cache/puppeteer/chrome` 下找最新的版本；装在别处时用 `CHROME_TEST_EXECUTABLE` 指定。测试只用临时的独立用户数据目录，不碰你日常的 Chrome 配置。
 
+稳定版 Chrome 升大版本后重新装一次：用户的 Chrome 会自动更新，有的行为只在新版上变，比如 159 收紧了副作用检查。
+
 ## 分组
 
 | 命令 | 内容 | 需要 |

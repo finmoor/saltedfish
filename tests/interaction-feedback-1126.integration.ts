@@ -183,7 +183,7 @@ test('11-26 反馈',{timeout:400000},async t=>{
    const secret=await call('chrome_find',{locator:{name:'登录密码'}});
    assert.equal(secret.elements[0].valueRedacted,true);assert.equal(secret.elements[0].redactedBy,'password');assert.equal(secret.elements[0].value,undefined);
    const stored=await raw('chrome_evaluate',{expression:"localStorage.getItem('k')",readOnly:true});
-   assert.equal(stored.error?.code,'SIDE_EFFECT_BLOCKED');assert.match(stored.error!.message,/localStorage\['k'\]/);assert.match(stored.error!.message,/去掉 readOnly 照样能执行/);
+   if(h.chromeMajor>=160)assert.equal(stored.data,null);else{assert.equal(stored.error?.code,'SIDE_EFFECT_BLOCKED');assert.match(stored.error!.message,/localStorage\['k'\]/);assert.match(stored.error!.message,/去掉 readOnly 照样能执行/);}
    assert.equal(await call('chrome_evaluate',{expression:"localStorage['k']",readOnly:true}),null,'照建议改写后能过');
    const unknown=await raw('chrome_evaluate',{expression:"document.createElement('div').tagName",readOnly:true});
    assert.equal(unknown.error?.code,'SIDE_EFFECT_BLOCKED');assert.match(unknown.error!.message,/可能是这些调用：createElement/);

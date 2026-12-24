@@ -290,20 +290,34 @@ async function send(tabId: number, method: string, params: JsonObject = {}, sess
   return await chrome.debugger.sendCommand({ tabId, ...(sessionId ? { sessionId } : {}) }, method, params) as JsonObject;
 }
 
+// 只读执行分两步：先只执行、留下引用，再等它（是 Promise 的话）、按值取回。Chrome 159 起副作用检查连“等结果”这一步也管：
+// 放在一条命令里，结果只要不是 Promise 就被拦，1+1 也过不了。第二步不查副作用，158 以前实际查到的也只是第一步。
+// 自带 then、又不是 Promise 的对象不等：等它就要运行页面的代码，只读不该跑，试跑跑了再正常执行就是两遍（有的库在 then 里才发请求）。
+// 页面自己的 Promise（zone.js、core-js 换掉的）照样等。
+const FOREIGN_THEN = 'saltedfish:foreign-then';
+const SETTLE = `async function(){'use strict';if(typeof this.then==='function'&&!(typeof Promise==='function'&&this instanceof Promise))throw '${FOREIGN_THEN}';return this}`;
 async function evaluate(tabId: number, expression: string, args: JsonObject, deadline: number, options: { returnByValue?: boolean; userGesture?: boolean; readOnly?: boolean; awaitPromise?: boolean; objectGroup?: string } = {}): Promise<unknown> {
   // 内部观察不得赋予网页用户激活；只有显式 JS 执行保留原有手势语义。replMode 只来自调用方的 evaluate，内部表达式不带。
   const { returnByValue = true, userGesture = false, readOnly = false, awaitPromise = true, objectGroup } = options, replMode = args.replMode === true;
   if(args.contextId!==undefined&&!contexts.get(tabId)?.has(`${args.sessionId||''}:${args.contextId}`))throw new BrowserError('STALE_CONTEXT','执行上下文已失效，请重新读取 chrome_contexts。',{phase:'precondition',outcome:'not_dispatched'});
-  const guard = guardOrigins(args);
-  const result = await settleBy(send(tabId, 'Runtime.evaluate', {
-    expression: guard ? adminGuardPrefix(guard) + expression : expression, returnByValue, awaitPromise, userGesture, ...(readOnly ? { throwOnSideEffect: true } : {}), ...(replMode ? { replMode: true } : {}), ...(objectGroup ? { objectGroup } : {}),
+  // replMode 的结果由 Chrome 包成 Promise，一步就行。
+  const guard = guardOrigins(args), sessionId = args.sessionId as string | undefined, settleLater = readOnly && awaitPromise && !replMode;
+  const inTime = (work: Promise<JsonObject>) => settleBy(work, deadline + SCRIPT_GRACE_MS, async () => { throw new BrowserError('SCRIPT_TIMEOUT', '脚本到期仍未结束，已停止等待。页面里的异步任务可能还在继续；先检查页面，不要重放。', { phase: 'execution', outcome: 'unknown' }); });
+  let result = await inTime(send(tabId, 'Runtime.evaluate', {
+    expression: guard ? adminGuardPrefix(guard) + expression : expression, returnByValue: returnByValue && !settleLater, awaitPromise: awaitPromise && !settleLater, userGesture, ...(readOnly ? { throwOnSideEffect: true } : {}), ...(replMode ? { replMode: true } : {}), ...(objectGroup ? { objectGroup } : {}),
     timeout: Math.max(1, deadline - Date.now()),
     ...(args.contextId !== undefined ? { contextId: args.contextId } : {}),
-  }, args.sessionId as string | undefined), deadline + SCRIPT_GRACE_MS, async () => { throw new BrowserError('SCRIPT_TIMEOUT', '脚本到期仍未结束，已停止等待。页面里的异步任务可能还在继续；先检查页面，不要重放。', { phase: 'execution', outcome: 'unknown' }); });
+  }, sessionId));
+  const { objectId, subtype } = (settleLater && !result.exceptionDetails ? result.result : {}) as JsonObject;
+  if (objectId) {
+    try { result = await inTime(subtype === 'promise' ? send(tabId, 'Runtime.awaitPromise', { promiseObjectId: objectId, returnByValue }, sessionId) : send(tabId, 'Runtime.callFunctionOn', { objectId, functionDeclaration: SETTLE, returnByValue, awaitPromise: true }, sessionId)); }
+    finally { void send(tabId, 'Runtime.releaseObject', { objectId }, sessionId).catch(() => {}); }
+  }
   if (result.exceptionDetails) {
     const details = result.exceptionDetails as JsonObject;
     // 前缀在页面脚本最前面抛出：此时用户代码尚未运行，页面已经是管理页，视为未派发。
     if (guard && (details.exception as JsonObject | undefined)?.value === ADMIN_GUARD_MARKER) throw protectedPage();
+    if (objectId && (details.exception as JsonObject | undefined)?.value === FOREIGN_THEN) throw new BrowserError('SIDE_EFFECT_BLOCKED', `${SIDE_EFFECT_LEAD}结果自带 then 方法、又不是 Promise，等它就要运行页面的代码。${READ_ONLY_TAIL}`, NOT_DISPATCHED);
     const description = String((details.exception as JsonObject | undefined)?.description || details.text);
     // V8 在第一个可能有副作用的操作之前就终止了，页面没有变化。
     if (readOnly && description.startsWith('EvalError: Possible side-effect')) throw new BrowserError('SIDE_EFFECT_BLOCKED', `${SIDE_EFFECT_LEAD}${readOnlyHint(expression)}${READ_ONLY_TAIL}`, NOT_DISPATCHED);
@@ -314,6 +328,15 @@ async function evaluate(tabId: number, expression: string, args: JsonObject, dea
 }
 
 // Chrome 的副作用检查只认它标了“无副作用”的内置函数，下面这些纯读取也会被拦（Chrome 154 实测）。照着换成能过检查的写法。
+// 新版陆续放行了其中几个（逐版实测）：在放行它的版本上先不怪它，免得调用方白改写一遍。
+const READS_SINCE: [number, RegExp][] = [
+  [159, /\.\s*(?:getElementById|closest|matches|getClientRects|checkVisibility|getEntries(?:ByType|ByName)?)\s*\(|\bmatchMedia\s*\(/g],
+  [160, /\b(?:localStorage|sessionStorage)\s*\.\s*getItem\s*\(|\.\s*(?:compareDocumentPosition|createRange)\s*\(/g],
+];
+function suspects(expression: string) {
+  const major = Number(/Chrome\/(\d+)/.exec(navigator.userAgent)?.[1] ?? 0);
+  return READS_SINCE.reduce((text, [since, calls]) => major >= since ? text.replace(calls, ' .(') : text, expression);
+}
 const READ_ONLY_SWAPS: [RegExp, string][] = [
   [/\.getElementById\s*\(/, 'getElementById 换成 querySelector(\'#id\')'],
   // 等价写法 Chrome 154、156 实测能过（.local/feedback-1108-spike/probe.ts）：querySelectorAll 是标了无副作用的，局部变量、数组的 includes 也算。
@@ -360,7 +383,9 @@ const readOnlySwaps = (expression: string) => READ_ONLY_SWAPS.filter(([pattern])
 // Chrome 被拦时不给位置（行列都是 -1，也没有调用栈，Chrome for Testing 154 实测），说不出是哪一段。改写表里没有对上的，就列出表达式里常见只读写法以外的调用，告诉调用方可能是它们。
 const KNOWN_READS = new Set(['querySelector', 'querySelectorAll', 'getAttribute', 'hasAttribute', 'getBoundingClientRect', 'getComputedStyle', 'includes', 'indexOf', 'lastIndexOf', 'map', 'filter', 'find', 'findIndex', 'some', 'every', 'slice', 'trim', 'toLowerCase', 'toUpperCase', 'split', 'join', 'keys', 'values', 'entries', 'from', 'isArray', 'String', 'Number', 'Boolean', 'parseInt', 'parseFloat', 'concat', 'reduce', 'startsWith', 'endsWith', 'replace', 'test', 'match', 'at', 'max', 'min', 'round', 'floor', 'ceil', 'abs', 'trimStart', 'trimEnd', 'padStart', 'padEnd', 'toFixed', 'charAt', 'substring', 'push', 'flat', 'flatMap', 'sort', 'reverse', 'forEach', 'has', 'get', 'set', 'add', 'Set', 'Map', 'Date', 'now', 'getTime', 'toISOString', 'normalize', 'contains', 'item']);
 const READ_ONLY_TAIL = 'Chrome 只认它标了“无副作用”的内置函数，很多纯读取也会被拦：这段如果只是读取，去掉 readOnly 照样能执行（按写操作记录，标签页要在本会话的组里）；要改页面也是去掉 readOnly。';
-function readOnlyHint(expression: string) {
+// 去掉已经放行的就没有可疑的了，才照旧列出来：svg.getElementById、range.getClientRects 这类在新版上还是拦。
+const readOnlyHint = (expression: string) => blame(suspects(expression)) || blame(expression);
+function blame(expression: string) {
   const found = readOnlySwaps(expression);
   if (found.length) return `可能是这些写法被拦了：${found.join('；')}。`;
   const calls = [...new Set([...expression.matchAll(/\b([A-Za-z_$][\w$]*)\s*\(/g)].map(match => match[1]!).filter(name => !KNOWN_READS.has(name) && !['if', 'for', 'while', 'switch', 'catch', 'function', 'return', 'typeof', 'await'].includes(name)))].slice(0, 6);
@@ -368,7 +393,7 @@ function readOnlyHint(expression: string) {
 }
 const SIDE_EFFECT_LEAD = 'Chrome 判断表达式可能改动页面，已拦下，页面没有变化。';
 function replacedHint(replaced: string[], expression: string) {
-  const others = replaced.filter(name => name !== 'JSON.stringify'), swaps = readOnlySwaps(expression);
+  const others = replaced.filter(name => name !== 'JSON.stringify'), swaps = readOnlySwaps(suspects(expression));
   const fixes = [...(replaced.includes('JSON.stringify') ? ['结果本来就按值返回，去掉 JSON.stringify、直接返回对象即可'] : []), ...(others.length ? [`${others.join('、')}换成不用它的写法`] : [])];
   return `这个页面把 ${replaced.join('、')} 换成了自己的 JS（网站打的补丁，比如 core-js），Chrome 判断不了它有没有副作用：${fixes.join('；')}。${swaps.length ? `另外，${swaps.join('；')}。` : ''}${READ_ONLY_TAIL}`;
 }
@@ -395,7 +420,7 @@ async function replacedBuiltins(tabId: number, expression: string, args: JsonObj
   const probe = builtinProbeExpression(expression), sessionId = args.sessionId as string | undefined;
   if (!probe) return [];
   try {
-    const handle = await evaluate(tabId, probe, { ...args, replMode: undefined }, deadline, { readOnly: true, returnByValue: false, objectGroup: BUILTIN_GROUP }) as JsonObject;
+    const handle = await evaluate(tabId, probe, { ...args, replMode: undefined }, deadline, { readOnly: true, returnByValue: false, awaitPromise: false, objectGroup: BUILTIN_GROUP }) as JsonObject;
     if (!handle.objectId) return [];
     const listed = await settleBy(send(tabId, 'Runtime.getProperties', { objectId: handle.objectId, ownProperties: true }, sessionId), deadline, async () => { throw new Error('timeout'); });
     return ((listed.result as JsonObject[] | undefined) || []).filter(item => { const description = (item.value as JsonObject | undefined)?.description; return typeof description === 'string' && !NATIVE_SOURCE.test(description); }).map(item => String(item.name)).slice(0, 8);

@@ -413,7 +413,9 @@ Chrome 可能拦截同一页面第二次起的自动下载，工具看不到被�
 
 `readOnly:true` 使用 Chrome 的 `throwOnSideEffect`：在可能副作用前中止，返回 `SIDE_EFFECT_BLOCKED`、未派发，不解除结果未知保护。DOM 修改、点击、请求、定时器等不能在此模式执行。
 
-部分纯读取也可能被 Chrome 拦下。规则由 Chrome 内置，扩展不能放宽；错误会按表达式提供改写建议：
+Chrome 159 及以上需要扩展 0.3.39：Chrome 从这版起把“等结果”也算进检查，更早的扩展连 `1+1` 都会被拦，服务直接返回 `EXTENSION_UPDATE_REQUIRED`。
+
+部分纯读取也可能被 Chrome 拦下。规则由 Chrome 内置，扩展不能放宽；错误会按表达式提供改写建议。`getElementById`、`getClientRects`、`checkVisibility`、`matches`、`closest`、`performance.getEntries*` 从 Chrome 159 起放行，`localStorage.getItem` 从 160 起放行，不用改写：
 
 | 被拦写法 | 可尝试的读取写法 |
 | --- | --- |
@@ -438,6 +440,8 @@ e?.getAttribute('data-state');
 ```
 
 这些建议不是所有 DOM 结构的完全等价替换。跨 Shadow DOM、脱离文档元素或精确命中测试有额外语义，须按实际页面核对。
+
+结果自带 `then` 方法、又不是 Promise 时（有的库到 `then` 里才发请求），只读执行不等它，返回 `SIDE_EFFECT_BLOCKED`；去掉 `readOnly` 就照常等。
 
 常见可用读取包括 `querySelectorAll`、`getAttribute`、`textContent`、`getBoundingClientRect`、`offsetWidth`、`offsetHeight`、`classList.contains`、数组转换和局部对象构造；实际仍以 Chrome 检查结果为准。
 

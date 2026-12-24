@@ -44,5 +44,7 @@ export async function interactionHarness(t:any,html:string,options:{chromeArgs?:
   finally{await options.close();}
  }
  const showCursor=(enabled:boolean)=>setting('showCursor',enabled),humanInput=(enabled:boolean)=>setting('humanInput',enabled);
- return {...f,browser,worker,profile,open,metrics,port,showCursor,humanInput};
+ // 副作用检查一版版放宽：159 起放行 getElementById、closest、matches、getClientRects 等，160 起放行 localStorage.getItem。
+ const chromeMajor=Number(/\/(\d+)/.exec(await browser.version())![1]);
+ return {...f,browser,worker,profile,open,metrics,port,showCursor,humanInput,chromeMajor};
 }
