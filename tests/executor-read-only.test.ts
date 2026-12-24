@@ -29,9 +29,10 @@ h.hooks.intercept = ({ method, params, sessionId }) => {
   if (method === 'Runtime.awaitPromise') { assert.ok(isPromise(handles.get(params.promiseObjectId)), '只有 Promise 才能这样等'); return settled(handles.get(params.promiseObjectId), params.returnByValue); }
   if (method === 'Runtime.callFunctionOn') return settled(vm.runInNewContext(`(${params.functionDeclaration})`).call(handles.get(params.objectId)), params.returnByValue);
   if (method !== 'Runtime.evaluate' || params.contextId !== undefined) return undefined;
-  if (params.throwOnSideEffect && /改动/.test(params.expression)) return blocked();
+  // 顶层 const 在全局作用域建变量，算副作用；包进大括号就不算。
+  if (params.throwOnSideEffect && /改动|^const /.test(params.expression)) return blocked();
   let value: unknown; runs++;
-  try { value = vm.runInNewContext(params.expression, { page: { a: 1 }, never: new Promise(() => {}), later: new Promise(resolve => setTimeout(() => resolve({ b: 2 }), 20)), lazy: () => ({ then(done: (value: string) => void) { sent++; setTimeout(() => done('提交了'), 60); } }) }); } catch (error) { return thrown(error); }
+  try { value = vm.runInNewContext(params.expression, { page: { a: 1 }, never: new Promise(() => {}), later: new Promise(resolve => setTimeout(() => resolve({ b: 2 }), 20)), slow: () => new Promise(resolve => setTimeout(() => resolve('好了'), 800)), slowly: () => new Promise((_, reject) => setTimeout(() => reject(new Error('晚了')), 800)), lazy: () => ({ then(done: (value: string) => void) { sent++; setTimeout(() => done('提交了'), 60); } }) }); } catch (error) { return thrown(error); }
   if (params.throwOnSideEffect && params.awaitPromise && !params.replMode && !isPromise(value)) return blocked();
   // replMode 的结果 Chrome 总是包成 Promise，自己拆；没让它等，拿到的就是包着的。
   if (params.replMode && !params.awaitPromise) return reply(Promise.resolve({ '.repl_result': value }), params.returnByValue);
@@ -64,6 +65,18 @@ test('自带 then、又不是 Promise 的结果：只读不碰它；普通脚本
   const refused = await failure(evaluate(tabId, 'lazy()', { readOnly: true })); assert.equal(refused.code, 'SIDE_EFFECT_BLOCKED'); assert.equal(refused.outcome, 'not_dispatched'); assert.match(refused.message, /自带 then 方法/); assert.equal(sent, 0);
   // 期限 100 毫秒，试跑最多占一半：then 要等 60 毫秒，试跑里等就会超时、再跑一遍。
   assert.equal(await evaluate(tabId, 'lazy()', {}, 100), '提交了'); assert.equal(sent, 1); assert.equal(handles.size, 0);
+  // 顶层 const 先被拦一次，包了大括号才碰上 then：报的是 then，不是包之前那句。
+  assert.match((await failure(evaluate(tabId, 'const q=lazy();q', { readOnly: true }))).message, /自带 then 方法/); assert.equal(sent, 1);
+});
+
+test('脚本跑完、只在等它返回的 Promise：等得比试跑时限久也不跑第二遍，到期是结果不明', async () => {
+  const { tabId } = h.openTab();
+  // 期限 1 秒：试跑 0.5 秒加 0.2 秒宽限就到时，结果要 0.8 秒。
+  runs = 0; assert.equal(await evaluate(tabId, 'slow()', {}, 1000), '好了'); assert.equal(runs, 1);
+  runs = 0; const late = await failure(evaluate(tabId, 'never', {}, 200)); assert.equal(late.code, 'SCRIPT_TIMEOUT'); assert.equal(late.outcome, 'unknown'); assert.equal(runs, 1); assert.equal(handles.size, 0);
+  // 时限之后才来的拒绝说不准动没动过页面；async 函数里直接抛错的照旧是确定的失败。
+  runs = 0; const refused = await failure(evaluate(tabId, 'slowly()', {}, 1000)); assert.equal(refused.code, 'JAVASCRIPT_ERROR'); assert.match(refused.message, /晚了/); assert.equal(refused.outcome, undefined); assert.equal(runs, 1);
+  assert.equal((await failure(evaluate(tabId, '(async()=>{throw new Error("马上")})()'))).outcome, 'not_dispatched');
 });
 
 test('跨进程 iframe：两步都发到它自己的会话', async () => {

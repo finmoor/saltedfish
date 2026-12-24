@@ -50,6 +50,12 @@ test('只读执行：各种结果、真有副作用、自带 then 的对象、�
    const blocked=await raw('chrome_evaluate',{expression:'lazy()',readOnly:true});
    assert.equal(blocked.error?.code,'SIDE_EFFECT_BLOCKED');assert.match(blocked.error!.message,/自带 then 方法/);assert.equal(await sent(),0,'只读没有触发请求');
    assert.equal(await call('chrome_evaluate',{expression:'lazy()'}),'提交了');assert.equal(await sent(),1,'等得比试跑时限久，也只提交一次');
+   // async 函数返回它，Chrome 会去调 then：等满原来的期限，不因为试跑到时再执行一遍。
+   assert.equal(await call('chrome_evaluate',{expression:'(async()=>lazy())()'}),'提交了');assert.equal(await sent(),2);
+   // 报的是 then：不怪页面换掉的 filter，也不被包大括号之前的报错盖过。
+   await page.evaluate(`Array.prototype.filter=function(run){const out=[];for(let i=0;i<this.length;i++)if(run(this[i],i,this))out.push(this[i]);return out};window.builder={filter:()=>lazy()}`);
+   for(const expression of ['builder.filter()','const q=lazy();q']){const blocked=await raw('chrome_evaluate',{expression,readOnly:true});assert.equal(blocked.error?.code,'SIDE_EFFECT_BLOCKED');assert.match(blocked.error!.message,/自带 then 方法/,expression);assert.doesNotMatch(blocked.error!.message,/换成了自己的 JS/);}
+   assert.equal(await sent(),2);
    assert.equal(await page.evaluate(()=>(window as any).unhandled),0);
    // 原生的 Promise 直接等，不经页面改过的 then（zone.js 会改）。
    await page.evaluate(`window.thens=0;(()=>{const then=Promise.prototype.then;Promise.prototype.then=function(...args){thens++;return then.apply(this,args)}})()`);

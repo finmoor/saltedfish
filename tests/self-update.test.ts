@@ -117,6 +117,11 @@ test('一键更新：用户取消选择框时什么都不改，也不报错',asy
  assert.equal(await updateExtension(store),false);assert.deepEqual(sent,[]);assert.equal(read(loaded.files.get('background.js')),'old background');
 });
 
+test('一键更新：点击过期、选择框弹不出来时，让用户再点一次，不说是文件夹的问题',async t=>{
+ const loaded=installed(),{store}=memoryStore();const{sent}=environment(t,{loaded,pick:async()=>{throw named('SecurityError');}});
+ await assert.rejects(updateExtension(store),(error:Error&{wrongFolder?:boolean})=>/再点一次“更新”/.test(error.message)&&!error.wrongFolder);assert.deepEqual(sent,[]);
+});
+
 test('一键更新：用户不允许编辑时停止，不退回选择框',async t=>{
  const loaded=installed(),{store}=memoryStore(loaded);loaded.permission='denied';let picks=0;
  environment(t,{loaded,pick:async()=>{picks++;return loaded;}});

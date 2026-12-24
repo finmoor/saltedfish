@@ -441,7 +441,7 @@ e?.getAttribute('data-state');
 
 这些建议不是所有 DOM 结构的完全等价替换。跨 Shadow DOM、脱离文档元素或精确命中测试有额外语义，须按实际页面核对。
 
-结果自带 `then` 方法、又不是 Promise 时（有的库到 `then` 里才发请求），只读执行不等它，返回 `SIDE_EFFECT_BLOCKED`；去掉 `readOnly` 就照常等。
+结果自带 `then` 方法、又不是 Promise 时（有的库到 `then` 里才发请求），只读执行不等它，返回 `SIDE_EFFECT_BLOCKED`；去掉 `readOnly` 就照常等。只看直接的结果：async 函数返回这种对象时，Chrome 仍会调它的 `then`。
 
 常见可用读取包括 `querySelectorAll`、`getAttribute`、`textContent`、`getBoundingClientRect`、`offsetWidth`、`offsetHeight`、`classList.contains`、数组转换和局部对象构造；实际仍以 Chrome 检查结果为准。
 
@@ -457,7 +457,7 @@ Chrome 拦下时不给位置（行列号都是 -1，也没有调用栈），说�
 
 1. 试跑完成，直接使用结果，不再执行第二遍。
 2. 在可能副作用前抛错，`JAVASCRIPT_ERROR` 标记未派发，不暂停标签页。
-3. 遇到可能副作用，Chrome 中止试跑，再正常执行。试跑最多占一半期限，且不超过 2 秒。
+3. 遇到可能副作用，Chrome 中止试跑，再正常执行。试跑最多占一半期限，且不超过 2 秒。脚本已经跑完、只在等它返回的 Promise 时，等满原来的期限，不执行第二遍；试跑时限之后才到的拒绝按结果不明处理。
 
 Chrome 的试跑中止不会进入页面 `catch/finally`。`Promise`、async 函数、顶层声明、请求、日志和定时器等会使脚本走正常执行路径；正常执行后抛错或超时，不能推断没有副作用。
 

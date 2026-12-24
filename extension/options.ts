@@ -219,16 +219,30 @@ async function refreshUpdate(response:{service?:{extensionRelease?:{version:stri
   updateButton.textContent=updateFilesReady?'重新加载':tab?'更新':'去设置页更新';updateButton.disabled=updating||busy;updateFolder.hidden=!tab||updateFilesReady;
 }
 updateFolder.addEventListener('click',()=>void chrome.tabs.create({url:'chrome://extensions/?id='+chrome.runtime.id}));
+// 重载时 Chrome 在原来的扩展进程里起新后台。页面刚打开、主线程正忙，进程还没换上新清单，新后台就起来了，Chrome 不认它：
+// 扩展从此没有后台，闹钟和事件都叫不醒（Chrome 154、159 实测，一打开就重载，8 次卡住 6 次；开满 1.5 秒的没再卡过）。
+// 从脚本跑起来算，不从导航算：电脑很忙时，光加载页面就要一秒多。
+const SETTLED_MS=1500,openedAt=performance.now();
+const settled=()=>new Promise<void>(resolve=>setTimeout(()=>requestIdleCallback(()=>resolve(),{timeout:1000}),Math.max(0,openedAt+SETTLED_MS-performance.now())));
+// 真卡住了只有页面能救：后台一直不回话，就给一个由页面来重载的按钮。
+const SILENT_MS=5000;
+let answered=false,stuck=false;
+setTimeout(()=>{
+  if(answered)return;
+  stuck=true;updateStrip.hidden=false;updateTitle.textContent='扩展的后台没有启动';updateDetail.textContent='重新加载就能恢复，配对和设置都在。';
+  updateFolder.hidden=true;updateButton.hidden=false;updateButton.disabled=false;updateButton.textContent='重新加载';
+},SILENT_MS);
 updateButton.addEventListener('click',()=>{
   if(updating)return;updating=true;updateButton.disabled=true;reportUpdate('');
   void(async()=>{
+    if(stuck){reportUpdate('正在重新加载…');await settled();chrome.runtime.reload();return;}
     if(!updateFilesReady){
       // 工具栏弹窗里走不完文件夹选择，换到标签页再点一次。
       if(!await chrome.tabs.getCurrent()){await chrome.tabs.create({url:chrome.runtime.getURL('options.html')});window.close();return;}
       reportUpdate('正在更新…');
       if(!await updateExtension()){reportUpdate('');return;}
     }
-    reportUpdate('正在重新加载…');
+    reportUpdate('正在重新加载…');await settled();
     const result=await chrome.runtime.sendMessage({type:'extension.update.restart'});
     if(result?.error)throw new Error(String(result.error).replace(/^Error:\s*/,''));
   })().catch(error=>{reportUpdate(reason(error),true);if(error instanceof UpdateError&&error.wrongFolder)updateFolder.hidden=false;}).finally(()=>{updating=false;updateButton.disabled=false;});
@@ -237,6 +251,7 @@ updateButton.addEventListener('click',()=>{
 async function refresh(fill = false) {
   const revision=++refreshRevision;
   const response = await chrome.runtime.sendMessage({ type: 'settings.get' });
+  answered=true;if(stuck){stuck=false;updateStrip.hidden=true;}
   if(revision!==refreshRevision)return;
   const unpaired=response?.status?.state==='unpaired';setup.hidden=!unpaired;workspace.hidden=unpaired;
   const activity = document.querySelector<HTMLElement>('#activity')!, toggle = document.querySelector<HTMLButtonElement>('#pause-toggle')!;

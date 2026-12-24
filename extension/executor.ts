@@ -296,13 +296,16 @@ async function send(tabId: number, method: string, params: JsonObject = {}, sess
 // 页面自己的 Promise（zone.js、core-js 换掉的）照样等。
 const FOREIGN_THEN = 'saltedfish:foreign-then';
 const SETTLE = `async function(){'use strict';if(typeof this.then==='function'&&!(typeof Promise==='function'&&this instanceof Promise))throw '${FOREIGN_THEN}';return this}`;
-async function evaluate(tabId: number, expression: string, args: JsonObject, deadline: number, options: { returnByValue?: boolean; userGesture?: boolean; readOnly?: boolean; awaitPromise?: boolean; objectGroup?: string } = {}): Promise<unknown> {
+// 这种拦截原因明确，单独一个类：不去猜是不是内置函数被换掉，也不让包大括号之前的报错盖过它。
+class ForeignThen extends BrowserError {}
+// settle 给试跑用：第一步只有试跑的时限，跑完了（waiting）再等结果就按完整期限。
+async function evaluate(tabId: number, expression: string, args: JsonObject, deadline: number, options: { returnByValue?: boolean; userGesture?: boolean; readOnly?: boolean; awaitPromise?: boolean; objectGroup?: string; settle?: { deadline: number; waiting: boolean } } = {}): Promise<unknown> {
   // 内部观察不得赋予网页用户激活；只有显式 JS 执行保留原有手势语义。replMode 只来自调用方的 evaluate，内部表达式不带。
-  const { returnByValue = true, userGesture = false, readOnly = false, awaitPromise = true, objectGroup } = options, replMode = args.replMode === true;
+  const { returnByValue = true, userGesture = false, readOnly = false, awaitPromise = true, objectGroup, settle } = options, replMode = args.replMode === true;
   if(args.contextId!==undefined&&!contexts.get(tabId)?.has(`${args.sessionId||''}:${args.contextId}`))throw new BrowserError('STALE_CONTEXT','执行上下文已失效，请重新读取 chrome_contexts。',{phase:'precondition',outcome:'not_dispatched'});
   // replMode 的结果由 Chrome 包成 Promise，一步就行。
   const guard = guardOrigins(args), sessionId = args.sessionId as string | undefined, settleLater = readOnly && awaitPromise && !replMode;
-  const inTime = (work: Promise<JsonObject>) => settleBy(work, deadline + SCRIPT_GRACE_MS, async () => { throw new BrowserError('SCRIPT_TIMEOUT', '脚本到期仍未结束，已停止等待。页面里的异步任务可能还在继续；先检查页面，不要重放。', { phase: 'execution', outcome: 'unknown' }); });
+  const inTime = (work: Promise<JsonObject>, until = deadline) => settleBy(work, until + SCRIPT_GRACE_MS, async () => { throw new BrowserError('SCRIPT_TIMEOUT', '脚本到期仍未结束，已停止等待。页面里的异步任务可能还在继续；先检查页面，不要重放。', { phase: 'execution', outcome: 'unknown' }); });
   let result = await inTime(send(tabId, 'Runtime.evaluate', {
     expression: guard ? adminGuardPrefix(guard) + expression : expression, returnByValue: returnByValue && !settleLater, awaitPromise: awaitPromise && !settleLater, userGesture, ...(readOnly ? { throwOnSideEffect: true } : {}), ...(replMode ? { replMode: true } : {}), ...(objectGroup ? { objectGroup } : {}),
     timeout: Math.max(1, deadline - Date.now()),
@@ -310,14 +313,15 @@ async function evaluate(tabId: number, expression: string, args: JsonObject, dea
   }, sessionId));
   const { objectId, subtype } = (settleLater && !result.exceptionDetails ? result.result : {}) as JsonObject;
   if (objectId) {
-    try { result = await inTime(subtype === 'promise' ? send(tabId, 'Runtime.awaitPromise', { promiseObjectId: objectId, returnByValue }, sessionId) : send(tabId, 'Runtime.callFunctionOn', { objectId, functionDeclaration: SETTLE, returnByValue, awaitPromise: true }, sessionId)); }
+    if (settle) settle.waiting = true;
+    try { result = await inTime(subtype === 'promise' ? send(tabId, 'Runtime.awaitPromise', { promiseObjectId: objectId, returnByValue }, sessionId) : send(tabId, 'Runtime.callFunctionOn', { objectId, functionDeclaration: SETTLE, returnByValue, awaitPromise: true }, sessionId), settle?.deadline); }
     finally { void send(tabId, 'Runtime.releaseObject', { objectId }, sessionId).catch(() => {}); }
   }
   if (result.exceptionDetails) {
     const details = result.exceptionDetails as JsonObject;
     // 前缀在页面脚本最前面抛出：此时用户代码尚未运行，页面已经是管理页，视为未派发。
     if (guard && (details.exception as JsonObject | undefined)?.value === ADMIN_GUARD_MARKER) throw protectedPage();
-    if (objectId && (details.exception as JsonObject | undefined)?.value === FOREIGN_THEN) throw new BrowserError('SIDE_EFFECT_BLOCKED', `${SIDE_EFFECT_LEAD}结果自带 then 方法、又不是 Promise，等它就要运行页面的代码。${READ_ONLY_TAIL}`, NOT_DISPATCHED);
+    if (objectId && (details.exception as JsonObject | undefined)?.value === FOREIGN_THEN) throw new ForeignThen('SIDE_EFFECT_BLOCKED', `${SIDE_EFFECT_LEAD}结果自带 then 方法、又不是 Promise，等它就要运行页面的代码。${READ_ONLY_TAIL}`, NOT_DISPATCHED);
     const description = String((details.exception as JsonObject | undefined)?.description || details.text);
     // V8 在第一个可能有副作用的操作之前就终止了，页面没有变化。
     if (readOnly && description.startsWith('EvalError: Possible side-effect')) throw new BrowserError('SIDE_EFFECT_BLOCKED', `${SIDE_EFFECT_LEAD}${readOnlyHint(expression)}${READ_ONLY_TAIL}`, NOT_DISPATCHED);
@@ -363,7 +367,7 @@ const TOP_LEVEL_LEXICAL = /(?:^|[;\n}])\s*(?:const|let)\s+[\w$[{]/;
 async function evaluateReadOnly(tabId: number, expression: string, args: JsonObject, deadline: number, memo: { wrap?: boolean } = {}) {
   try { return await readOnlyAttempt(tabId, expression, args, deadline, memo); }
   catch (error) {
-    if (errorInfo(error).code !== 'SIDE_EFFECT_BLOCKED') throw error;
+    if (error instanceof ForeignThen || errorInfo(error).code !== 'SIDE_EFFECT_BLOCKED') throw error;
     const replaced = await replacedBuiltins(tabId, expression, args, Math.min(deadline, Date.now() + BUILTIN_PROBE_MS)).catch(() => [] as string[]);
     if (!replaced.length) throw error;
     throw new BrowserError('SIDE_EFFECT_BLOCKED', SIDE_EFFECT_LEAD + replacedHint(replaced, expression), { ...NOT_DISPATCHED, detail: { replacedBuiltins: replaced } });
@@ -376,7 +380,7 @@ async function readOnlyAttempt(tabId: number, expression: string, args: JsonObje
   catch (error) {
     if (errorInfo(error).code !== 'SIDE_EFFECT_BLOCKED' || !TOP_LEVEL_LEXICAL.test(expression)) throw error;
     try { const value = await evaluate(tabId, wrapped, args, deadline, { readOnly: true }); memo.wrap = true; return value; }
-    catch (retry) { const info = errorInfo(retry); if (info.code === 'SIDE_EFFECT_BLOCKED' || info.code === 'JAVASCRIPT_ERROR' && info.message.startsWith('SyntaxError')) throw error; throw retry; }
+    catch (retry) { const info = errorInfo(retry); if (!(retry instanceof ForeignThen) && (info.code === 'SIDE_EFFECT_BLOCKED' || info.code === 'JAVASCRIPT_ERROR' && info.message.startsWith('SyntaxError'))) throw error; throw retry; }
   }
 }
 const readOnlySwaps = (expression: string) => READ_ONLY_SWAPS.filter(([pattern]) => pattern.test(expression)).map(([, hint]) => hint);
@@ -428,7 +432,8 @@ async function replacedBuiltins(tabId: number, expression: string, args: JsonObj
 }
 
 // 先在 Chrome 的副作用检查下试跑：跑完就是结果；碰到可能的副作用之前抛错，说明页面没有任何变化，是确定的失败；碰到可能的副作用时 Chrome 中止试跑（页面里的 try/catch 接不住，finally 也不执行；Promise 和 async 函数直接算副作用），再正常执行一遍。
-// 试跑最多占一半期限、不超过 2 秒，超时也是在改动前被终止的，照样退回正常执行。
+// 试跑最多占一半期限、不超过 2 秒，超时也是在改动前被终止的，照样退回正常执行。脚本跑完、只在等它返回的 Promise 时，等满原来的期限，不再执行第二遍：
+// async 函数返回自带 then 的对象，Chrome 会去调它的 then，再跑就是两遍。
 const PROBE_MS = 2000;
 
 const DIALOG_RELEASE_MS = 2000;
@@ -445,9 +450,12 @@ function waitScene(context: JsonObject) {
   return parts.join('；') + '。';
 }
 async function evaluateChecked(tabId: number, expression: string, args: JsonObject, deadline: number): Promise<{ value: unknown } | undefined> {
-  const probeDeadline = Date.now() + Math.min(PROBE_MS, Math.max(0, (deadline - Date.now()) / 2));
-  try { return { value: await evaluate(tabId, expression, args, probeDeadline, { readOnly: true }) }; }
+  const probeDeadline = Date.now() + Math.min(PROBE_MS, Math.max(0, (deadline - Date.now()) / 2)), settle = { deadline, waiting: false };
+  try { return { value: await evaluate(tabId, expression, args, probeDeadline, { readOnly: true, settle }) }; }
   catch (error) {
+    if (error instanceof ForeignThen) return undefined;
+    // 试跑时限之内的拒绝多是 async 函数里直接抛错，还没动过页面；过了时限才来的，等的过程中跑过什么说不准，按结果不明报。
+    if (settle.waiting && (errorInfo(error).code !== 'JAVASCRIPT_ERROR' || Date.now() > probeDeadline)) throw error;
     if (!(error instanceof BrowserError)) return undefined;
     if (error.code === 'JAVASCRIPT_ERROR') throw new BrowserError('JAVASCRIPT_ERROR', `${error.message}
 脚本在改动页面之前就抛出了异常，页面没有变化。`, NOT_DISPATCHED);

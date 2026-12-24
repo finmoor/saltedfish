@@ -10,11 +10,11 @@ import { installDom, readExtension, flush, FakeEvent, type FakeElement } from '.
 const profile = { profileId: '12345678-1234-4234-8234-1234567890ab', label: '个人', port: 17422, enabled: true };
 let instance = 0;
 async function mountOptions(t: TestContext, script: (message: any) => unknown = () => ({ saved: true, profileId: profile.profileId }), initial: Record<string, unknown> = {}, probe: (url: string) => Promise<unknown> = async () => ({})) {
-  const sent: any[] = [],state={settings:{...profile},status:{state:'connecting',message:'正在连接本机服务'},instanceId:'instance',activities:[] as {tabId:number;operation:string}[],...initial};
-  const chrome:any = { runtime: { id:'e'.repeat(32), sendMessage: async (message: any) => { sent.push(message); if (message.type === 'settings.get') return structuredClone(state); const response:any=await script(message);if(response?.saved)for(const key of ['label','port','enabled'])if(message[key]!==undefined)(state.settings as any)[key]=message[key];return response; }, getURL: (file: string) => file, getManifest: () => ({ name: 'SaltedFish', version: '0.3.7', version_name: '0.3.0-beta.8' }) }, storage: { local: { get: async () => ({}) } }, tabs: { getCurrent: async () => undefined, create: async () => ({}) }, windows: {} };
+  const sent: any[] = [],state={settings:{...profile},status:{state:'connecting',message:'正在连接本机服务'},instanceId:'instance',activities:[] as {tabId:number;operation:string}[],silent:false,...initial};
+  const chrome:any = { runtime: { id:'e'.repeat(32), sendMessage: async (message: any) => { sent.push(message); if (message.type === 'settings.get') return state.silent ? new Promise(() => {}) : structuredClone(state); const response:any=await script(message);if(response?.saved)for(const key of ['label','port','enabled'])if(message[key]!==undefined)(state.settings as any)[key]=message[key];return response; }, getURL: (file: string) => file, getManifest: () => ({ name: 'SaltedFish', version: '0.3.7', version_name: '0.3.0-beta.8' }) }, storage: { local: { get: async () => ({}) } }, tabs: { getCurrent: async () => undefined, create: async () => ({}) }, windows: {} };
   class FormDataStub { constructor(private form: FakeElement) {} get(name: string) { return this.form.elements.namedItem(name)?.value ?? null; } has(name: string) { return !!this.form.elements.namedItem(name)?.checked; } }
   mock.timers.enable({ apis: ['setTimeout', 'setInterval'] });
-  const dom = installDom(readExtension('options.html'), { chrome, FormData: FormDataStub, fetch: probe, window: { confirm: () => true, close: () => {} } });
+  const dom = installDom(readExtension('options.html'), { chrome, FormData: FormDataStub, fetch: probe, window: { confirm: () => true, close: () => {} }, requestIdleCallback: (run: () => void) => { run(); return 1; } });
   t.after(() => { dom.uninstall(); mock.timers.reset(); });
   await import(pathToFileURL(path.join(projectDir, 'extension', 'options.ts')).href + `?instance=${++instance}`);
   await flush();
@@ -193,9 +193,30 @@ test('有新版本：工具栏弹窗里点更新只打开标签页，不在弹�
  assert.deepEqual(created,[{url:'options.html'}]);assert.equal(m.sent.some(message=>message.type==='extension.update.offer'),false);
 });
 
-test('有新版本：文件已经换过时不选文件夹，点重新加载直接重启',async t=>{
+const restarts=(m:{sent:any[]})=>m.sent.filter(message=>message.type==='extension.update.restart').length;
+test('有新版本：文件已经换过时不选文件夹，点重新加载直接重启；页面刚打开时先等满 1.5 秒',async t=>{
+ let at=900;const now=mock.method(performance,'now',()=>at);t.after(()=>now.mock.restore());
  const m=await mountOptions(t,()=>({restarting:true}),newer,diskVersion('0.3.8') as any);await flush();assert.equal(m.$('#update-button').textContent,'重新加载');
- m.$('#update-button').click();await flush();assert.equal(m.sent.filter(message=>message.type==='extension.update.restart').length,1);
+ at=1200;m.$('#update-button').click();await flush();mock.timers.tick(1100);await flush();assert.equal(restarts(m),0,'太早重载，扩展会没有后台');assert.match(m.$('#update-result').textContent,/正在重新加载/);
+ mock.timers.tick(100);await flush();assert.equal(restarts(m),1);
+});
+
+test('后台一直不回话：5 秒后写明没有启动，点重新加载由页面自己重载；后来回了，按钮回到平常的用法',async t=>{
+ const m=await mountOptions(t,()=>({restarting:true}),{...newer,silent:true},diskVersion('0.3.8') as any);let reloads=0;m.chrome.runtime.reload=()=>{reloads++;};
+ mock.timers.tick(4900);await flush();assert.equal(m.$('#update-strip').hidden,true);
+ mock.timers.tick(100);await flush();assert.equal(m.$('#update-strip').hidden,false);assert.equal(m.$('#update-title').textContent,'扩展的后台没有启动');assert.equal(m.$('#update-button').textContent,'重新加载');assert.equal(m.$('#update-button').disabled,false);
+ m.$('#update-button').click();await flush();mock.timers.tick(1500);await flush();assert.equal(reloads,1);assert.equal(restarts(m),0,'后台收不到消息，不能托它重载');
+ m.state.silent=false;await m.tick();assert.match(m.$('#update-title').textContent,/有新版本/);
+ m.$('#update-button').click();await flush();mock.timers.tick(1500);await flush();assert.equal(restarts(m),1);assert.equal(reloads,1);
+});
+
+test('后台没回话的提示：一有回应就收起来，回的是出错也一样，按钮不会变成别的用法',async t=>{
+ const m=await mountOptions(t,undefined,{silent:true});mock.timers.tick(5000);await flush();assert.equal(m.$('#update-strip').hidden,false);
+ Object.assign(m.state,{silent:false,settings:undefined,error:'读不出设置'});await m.tick();assert.equal(m.$('#update-strip').hidden,true);assert.match(m.$('#status').textContent,/未能读取/);
+});
+
+test('后台回过话，到 5 秒也不说它没有启动',async t=>{
+ const m=await mountOptions(t);mock.timers.tick(4900);await flush();mock.timers.tick(100);assert.equal(m.$('#update-strip').hidden,true);
 });
 
 test('有新版本：Agent 正在操作时不能更新',async t=>{

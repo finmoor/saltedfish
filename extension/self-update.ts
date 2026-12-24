@@ -126,7 +126,12 @@ export async function downloadPackage(url:string,fetcher:typeof fetch=fetch,time
 export async function updateExtension(folders:FolderStore=folderStore){
   let folder:FolderHandle;
   try{folder=await chooseFolder(folders);}
-  catch(error){if((error as Error).name==='AbortError')return false;if(error instanceof UpdateError)throw error;throw new UpdateError(`打不开这个文件夹：${(error as Error).message}`,true);}
+  catch(error){
+    if((error as Error).name==='AbortError')return false;if(error instanceof UpdateError)throw error;
+    // 点击只管 5 秒：电脑很忙时，读出记住的文件夹就过了这个时间，选择框和授权都弹不出来。
+    if((error as Error).name==='SecurityError')throw new UpdateError('电脑太忙，Chrome 没认刚才那次点击。再点一次“更新”。');
+    throw new UpdateError(`打不开这个文件夹：${(error as Error).message}`,true);
+  }
   if(!await isLoadedFolder(folder).catch(()=>false)){await folders.forget();throw new UpdateError('这不是 Chrome 正在加载的扩展文件夹。点“查看文件夹位置”，看详情页的“加载来源”，再点更新选它。',true);}
   await folders.remember(folder);
   const offer=await chrome.runtime.sendMessage({type:'extension.update.offer'}) as UpdateOffer&{error?:string};
