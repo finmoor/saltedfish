@@ -1,6 +1,6 @@
 # 安装与运维指南
 
-SaltedFish 由一个服务和 Chrome 扩展组成。Agent 通过 MCP 调用本机的服务，扩展连接服务，也可以同时连几台电脑上的。当前服务、npm 包和扩展版本均为 `0.3.38`。
+SaltedFish 由一个服务和 Chrome 扩展组成。Agent 通过 MCP 调用本机的服务，扩展连接服务，也可以同时连几台电脑上的。当前服务、npm 包和扩展版本均为 `0.3.39`。
 
 ## 系统要求
 
@@ -250,7 +250,7 @@ saltedfish recover-lock
 从 [GitHub Releases](https://github.com/finmoor/saltedfish/releases) 下载 TGZ（页面上每个文件都标着 SHA256，可以先核对）后：
 
 ```sh
-npm install -g ./saltedfish-0.3.38.tgz
+npm install -g ./saltedfish-0.3.39.tgz
 saltedfish install
 ```
 
