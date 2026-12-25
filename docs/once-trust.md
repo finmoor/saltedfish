@@ -55,7 +55,7 @@ saltedfish connect --clients codex,opencode --keep-approvals
 saltedfish connect --clients codex,opencode --revoke-trust
 ```
 
-也可在接入页选择撤销一次信任，预览后保存。客户端重连后生效。
+也可在“主机辅助配置”里把“审批”选成“恢复审批”，预览后保存。客户端重连后生效。
 
 - Codex 将本服务默认审批及已有逐工具授权改回 `prompt`。
 - OpenCode 2 将本工具组改回 `ask`。

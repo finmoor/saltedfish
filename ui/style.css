@@ -95,8 +95,7 @@ nav details a { font-size: 13.5px; }
 aside :is(a, summary, button):focus-visible { outline-color: #ffffff; }
 
 /* 页面骨架 */
-.topbar { display: flex; justify-content: space-between; align-items: center; gap: 16px; padding: 12px var(--gutter); border-bottom: 1px solid var(--line); font-size: 13px; }
-#view-label { font-weight: 650; }
+.topbar { display: flex; justify-content: flex-end; align-items: center; gap: 16px; padding: 12px var(--gutter); border-bottom: 1px solid var(--line); font-size: 13px; }
 .topbar > div { display: flex; align-items: center; gap: 14px; }
 #last-updated { color: var(--muted); font-size: 12.5px; }
 .topbar button { padding: 6px 12px; font-size: 12.5px; }
@@ -112,7 +111,6 @@ section[data-view] { padding: 30px var(--gutter) 34px; scroll-margin-top: 360px;
 #connection-alert button { margin-left: auto; }
 footer { margin: 0 var(--gutter); padding: 20px 0 30px; border-top: 1px solid var(--line); display: flex; flex-wrap: wrap; gap: 8px 32px; }
 footer span { font-size: 13px; line-height: 1.6; color: #636a76; }
-footer span:not(:first-child) { flex: 1 1 22rem; }
 .no-script { padding: 20px; text-align: center; }
 
 @media (max-width: 1000px) {

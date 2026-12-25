@@ -49,14 +49,14 @@ test('目标标签关闭后保持未选择，不回退到其他标签', async t 
 });
 
 test('任务轮询保留用户的键盘焦点和详情按钮，不在点击前替换整行',async t=>{
- const h=await harness(t);await h.page.select('#task-tab','7');await h.fill('#workflow-list input[data-parameter]','focus test');await h.click('#workflow-list','预览本次步骤');await h.click('#workflow-list','在选定标签页运行',false);
+ const h=await harness(t);await h.page.select('#task-tab','7');await h.fill('#workflow-list input[data-parameter]','focus test');await h.click('#workflow-list','预览');await h.click('#workflow-list','运行',false);
  await h.page.waitForFunction(()=>document.querySelector('#task-list')!.textContent!.includes('已完成'));await h.page.focus('#task-list .row-actions button:first-child');
  await new Promise(r=>setTimeout(r,2300));assert.equal(await h.page.evaluate(()=>document.activeElement===document.querySelector('#task-list .row-actions button:first-child')),true);
  await h.page.keyboard.press('Enter');await h.page.waitForFunction(()=>document.querySelector<HTMLDialogElement>('#task-detail')!.open);
 });
 
 test('流程已受理但响应丢失时，界面重试沿用 submissionId，不重复建立任务',async t=>{
- const h=await harness(t);await h.page.select('#task-tab','7');await h.fill('#workflow-list input[data-parameter]','retry once');await h.click('#workflow-list','预览本次步骤');
+ const h=await harness(t);await h.page.select('#task-tab','7');await h.fill('#workflow-list input[data-parameter]','retry once');await h.click('#workflow-list','预览');
  const ids:string[]=[];await h.page.setRequestInterception(true);
  h.page.on('request',current=>{void(async()=>{
   const payload=current.postData()?JSON.parse(current.postData()!):undefined;
@@ -66,10 +66,10 @@ test('流程已受理但响应丢失时，界面重试沿用 submissionId，不�
   }
   await current.continue();
  })().catch(error=>{throw error;});});
- await h.click('#workflow-list','在选定标签页运行');
+ await h.click('#workflow-list','运行');
  assert.equal(h.f.service.state.tasks().length,1);
  const reply=h.page.waitForResponse(response=>new URL(response.url()).pathname==='/rpc'&&JSON.parse(response.request().postData()||'{}').name==='chrome_workflow_run');
- await h.click('#workflow-list','在选定标签页运行',false);assert.equal((await (await reply).json()).data.deduplicated,true);
+ await h.click('#workflow-list','运行',false);assert.equal((await (await reply).json()).data.deduplicated,true);
  assert.equal(ids.length,2);assert.match(ids[0]!,/^[a-f0-9-]{36}$/);assert.equal(ids[1],ids[0]);assert.equal(h.f.service.state.tasks().length,1);
 });
 test('切换账号不能沿用相同数字的 tabId', async t => {
@@ -79,9 +79,9 @@ test('切换账号不能沿用相同数字的 tabId', async t => {
 });
 test('预览等待期间修改参数，旧响应不能重新开启运行按钮', async t => {
   const h = await harness(t); await h.fill('#workflow-list input[data-parameter]', 'old'); const gate = await h.hold('/rpc', 'chrome_workflow_preview');
-  await h.click('#workflow-list', '预览本次步骤', false); await gate.seen; await h.fill('#workflow-list input[data-parameter]', 'new'); await gate.release();
-  await h.page.waitForFunction(() => ![...document.querySelectorAll<HTMLButtonElement>('#workflow-list button')].find(node => node.textContent === '预览本次步骤')!.disabled);
-  assert.equal(await h.page.$eval('#workflow-list', node => [...node.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === '在选定标签页运行')!.disabled), true);
+  await h.click('#workflow-list', '预览', false); await gate.seen; await h.fill('#workflow-list input[data-parameter]', 'new'); await gate.release();
+  await h.page.waitForFunction(() => ![...document.querySelectorAll<HTMLButtonElement>('#workflow-list button')].find(node => node.textContent === '预览')!.disabled);
+  assert.equal(await h.page.$eval('#workflow-list', node => [...node.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === '运行')!.disabled), true);
   assert.equal(h.f.service.state.tasks().length, 0);
 });
 test('配置预览等待期间改变位置，旧响应不能提供接入按钮', async t => {
@@ -117,11 +117,11 @@ test('普通步骤切换高级编辑保留刚输入的内容', async t => {
   assert.equal(await h.page.$eval('.step-target', node => (node as HTMLInputElement).value), '明细');
 });
 test('流程入队后同一次预览不能再次提交，需要重新预览', async t => {
-  const h = await harness(t); await h.page.select('#task-tab', '7'); await h.fill('#workflow-list input[data-parameter]', 'once'); await h.click('#workflow-list', '预览本次步骤');
-  await h.click('#workflow-list', '在选定标签页运行', false); await h.page.waitForFunction(() => document.querySelector('#task-list')!.textContent!.includes('已完成'));
-  assert.equal(await h.page.$eval('#workflow-list', node => [...node.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === '在选定标签页运行')!.disabled), true);
-  await h.click('#workflow-list', '在选定标签页运行', false); assert.equal(h.f.service.state.tasks().length, 1);
-  await h.click('#workflow-list', '预览本次步骤'); assert.equal(await h.page.$eval('#workflow-list', node => [...node.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === '在选定标签页运行')!.disabled), false);
+  const h = await harness(t); await h.page.select('#task-tab', '7'); await h.fill('#workflow-list input[data-parameter]', 'once'); await h.click('#workflow-list', '预览');
+  await h.click('#workflow-list', '运行', false); await h.page.waitForFunction(() => document.querySelector('#task-list')!.textContent!.includes('已完成'));
+  assert.equal(await h.page.$eval('#workflow-list', node => [...node.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === '运行')!.disabled), true);
+  await h.click('#workflow-list', '运行', false); assert.equal(h.f.service.state.tasks().length, 1);
+  await h.click('#workflow-list', '预览'); assert.equal(await h.page.$eval('#workflow-list', node => [...node.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent === '运行')!.disabled), false);
 });
 test('已绑定账号的编辑流程不能经普通任务入口直接运行到另一账号', async t => {
   const h = await harness(t); await h.click('#workflow-list', '编辑'); await h.fill('.step-value', '固定内容');

@@ -46,7 +46,7 @@ test('一键更新：选错文件夹被拦下，选对后更新并保持配对�
  assert.match(await title(first),new RegExp(release.version_name.replaceAll('.','\\.')));
  const wrongBefore=await readFile(path.join(wrong,'background.js'),'utf8'),oldVersion=(await manifestOf(folder)).version;
  let dialogs=answerDialogs(browser,wrong,log);await sleep(1200);await first.click('#update-button');
- await first.waitForFunction(()=>/不是 Chrome 正在加载/.test(document.querySelector('#update-result')?.textContent||''),{timeout:25000}).catch(stuck(first,log));dialogs.kill();
+ await first.waitForFunction(()=>/选错文件夹了/.test(document.querySelector('#update-result')?.textContent||''),{timeout:25000}).catch(stuck(first,log));dialogs.kill();
  assert.equal(await first.$eval('#update-folder',element=>(element as HTMLElement).hidden),false,'选错时给出查看文件夹位置的入口');
  assert.equal(await readFile(path.join(wrong,'background.js'),'utf8'),wrongBefore);assert.equal((await manifestOf(folder)).version,oldVersion);
  assert.equal((await readFile(log,'utf8')).includes('folder picker'),true);

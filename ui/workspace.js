@@ -1,7 +1,7 @@
 import { profileLabel, needsExtensionRefresh, extensionRefreshInstruction, isPaused, profileInitial, trialPrompt, canOfferAbandon, lastSeenText, ABANDON_AFTER_HOURS } from './identity.js';
 
 const $ = selector => document.querySelector(selector);
-const routes = { overview: '概览', accounts: '浏览器', agents:'Agent 连接', setup: '主机辅助配置', remote: '当前服务', tasks: '任务与流程', workflows: '任务与流程', access: '访问权限', activity: '操作记录' };
+const routes = new Set(['overview', 'accounts', 'agents', 'setup', 'remote', 'tasks', 'workflows', 'access', 'activity']);
 const routeName=()=>location.hash.slice(1).split('?')[0];
 const copyTimers = new WeakMap();
 export async function copyText(value, control) {
@@ -9,7 +9,7 @@ export async function copyText(value, control) {
   catch {
     const previous=document.activeElement,selection=previous&&'selectionStart' in previous?{start:previous.selectionStart,end:previous.selectionEnd}:null,area=document.createElement('textarea');
     try{area.value=value;area.setAttribute('readonly','');area.style.position='fixed';area.style.opacity='0';document.body.append(area);area.focus();area.select();if(!document.execCommand('copy'))throw new Error();}
-    catch{throw new Error('浏览器未允许自动复制，请选中旁边的文字手动复制。');}
+    catch{throw new Error('没法自动复制，请选中文字手动复制。');}
     finally{area.remove();if(previous?.isConnected){previous.focus?.();if(selection&&typeof previous.setSelectionRange==='function')previous.setSelectionRange(selection.start,selection.end);}}
   }
   // 原文案只记录一次：1.5 秒内再点时按钮上已经是“已复制”，不能把它当成原文案还原。
@@ -83,13 +83,12 @@ export function protectionNoticeKey(protection, profiles, stale, checkedAt) {
   return JSON.stringify([protection?.unknown || 0, items, profiles.map(item => [item.id, item.label]), stale]);
 }
 export function initializeWorkspace({ el, button, run, onNavigate, onRefresh, onReview, onAbandon, onLock }) {
-  let authenticated = false, summary, agents, stale = false, browserKey, choicesKey, protectionKey, current = routes[routeName()] ? routeName() : 'overview';
+  let authenticated = false, summary, agents, stale = false, browserKey, choicesKey, protectionKey, current = routes.has(routeName()) ? routeName() : 'overview';
   function route() {
-    current = routes[routeName()] ? routeName() : 'overview';
+    current = routes.has(routeName()) ? routeName() : 'overview';
     for (const view of document.querySelectorAll('[data-view]')) view.hidden = !authenticated || !(view.id === current || ['tasks','workflows'].includes(current) && ['tasks','workflows'].includes(view.id));
     for (const link of document.querySelectorAll('[data-route]')) { const active = link.dataset.route === (current === 'workflows' ? 'tasks' : current); if (active) link.setAttribute('aria-current','page'); else link.removeAttribute('aria-current'); }
     if (['tasks','workflows','access','activity'].includes(current)) $('#advanced-nav').open = true;
-    $('#view-label').textContent = routes[current];
     if (authenticated) { scrollTo(0, 0); const requested=current; void Promise.resolve(onNavigate(current)).then(()=>{if(requested==='workflows'&&current===requested)$('#workflows').scrollIntoView();}); }
   }
   function auth(value, message = '') {
@@ -104,8 +103,8 @@ export function initializeWorkspace({ el, button, run, onNavigate, onRefresh, on
   }
   function failure(message) {
     stale = true; $('#connection-alert').hidden = false; $('#connection-message').textContent = message;
-    $('#service-state').textContent = '状态暂未更新'; $('#service-state').dataset.state = 'error';
-    $('#last-updated').textContent = summary ? '以下为上次读取的状态' : '等待重新连接';
+    $('#service-state').textContent = '状态没有更新'; $('#service-state').dataset.state = 'error';
+    $('#last-updated').textContent = summary ? '显示的是上次的状态' : '等待重新连接';
     renderOverview();
   }
   function update(data) {
@@ -131,42 +130,41 @@ export function initializeWorkspace({ el, button, run, onNavigate, onRefresh, on
     // 试用卡片还在、Agent 已经接好（连上或只差开会话）时，主按钮直接带人去试用指令。
     const tryNow = online.length > 0 && (ready || agentsWaiting) && !experienced;
     $('.usage-panel').hidden = experienced;
-    $('#overview-title').textContent = stale ? '连接状态需要更新。' : needsReview ? '有操作需要先核查。' : outdated.length ? '浏览器扩展需要更新。' : !profiles.length ? '先连接一个浏览器。' : allPaused ? '浏览器暂停着。' : !online.length ? '打开浏览器，继续连接。' : ready || agentsWaiting && experienced ? '浏览器已就绪。' : agentsWaiting ? '浏览器连好了，去 Agent 里试试。' : '浏览器连好了，接入 Agent 吧。';
-    $('#overview-description').textContent = stale ? '先恢复管理页连接，再判断浏览器是否在线。' : needsReview ? '连接与任务记录已保留。请先检查对应浏览器的实际结果，确认后再继续操作。' : outdated.length ? `${outdated.length} 个在线浏览器仍在使用旧扩展。${extensionRefreshInstruction(outdated.every(profile => profile.capabilities?.includes('self-update-v1')) ? outdated[0] : undefined)}` : !profiles.length ? '保留你熟悉的登录状态，让 Agent 在你指定的 Chrome 里工作。' : allPaused ? '到暂停的那个 Chrome 的 SaltedFish 扩展里点“继续连接”，Agent 就能接着用。' : !online.length ? '打开浏览器，扩展会自动连上；暂停着的，到扩展里点“继续连接”。扩展重装过或换了文件夹，到“浏览器”里点“重新连接”。' : ready ? `有 ${online.length} 个浏览器在线。日常任务直接在 Agent 的聊天里提出。` : agentsWaiting ? (experienced ? `有 ${online.length} 个浏览器在线。在 Agent 里新开会话就能用。` : `已授权 ${configured.length} 个 Agent，还没有一个连上。在 Agent 里新开会话（开着的要重连 MCP），再发试用指令。`) : '为这台电脑上的 Agent 创建独立授权，再把配置导入它。Agent 要和服务在同一台电脑上。';
-    const next = $('#overview-next'); next.href = !online.length ? '#accounts' : tryNow ? '#overview' : '#agents'; next.firstChild.textContent = allPaused ? '查看浏览器 ' : !online.length ? '连接浏览器 ' : tryNow ? '开始使用 ' : !ready && !agentsWaiting ? '接入 Agent ' : '查看 Agent 连接 ';
-    if (outdated.length) { next.href = '#accounts'; next.firstChild.textContent = '查看扩展更新 '; }
-    if (needsReview) { next.href = '#activity'; next.firstChild.textContent = '查看待核查操作 '; }
+    $('#overview-title').textContent = stale ? '状态没有更新。' : needsReview ? '有操作待核查。' : outdated.length ? '扩展需要更新。' : !profiles.length ? '先连接一个浏览器。' : allPaused ? '浏览器已暂停。' : !online.length ? '打开浏览器，继续连接。' : ready || agentsWaiting && experienced ? '浏览器已就绪。' : agentsWaiting ? '浏览器连好了，去 Agent 里试试。' : '浏览器连好了，接入 Agent 吧。';
+    $('#overview-description').textContent = stale ? '点上面的“重试”重新连接服务。' : needsReview ? '先看页面的实际结果，再解除保护。' : outdated.length ? `${outdated.length} 个浏览器还在用旧扩展。${extensionRefreshInstruction(outdated.every(profile => profile.capabilities?.includes('self-update-v1')) ? outdated[0] : undefined)}` : !profiles.length ? 'Agent 用你日常的 Chrome 和登录状态。' : allPaused ? '到那个 Chrome 的扩展里点“继续连接”。' : !online.length ? '打开 Chrome 会自动连上；暂停的，到扩展里点“继续连接”。扩展重装或换过文件夹的，到“浏览器”点“重新连接”。' : ready ? `${online.length} 个浏览器在线，直接跟 Agent 说就行。` : agentsWaiting ? (experienced ? `${online.length} 个浏览器在线，在 Agent 里新开会话就能用。` : `${configured.length} 个 Agent 已授权，还没连上。在 Agent 里新开会话或重连 MCP，再发试用指令。`) : '给服务这台电脑上的 Agent 建授权、导入配置。';
+    const next = $('#overview-next'); next.href = !online.length ? '#accounts' : tryNow ? '#overview' : '#agents'; next.firstChild.textContent = allPaused ? '查看浏览器 ' : !online.length ? '连接浏览器 ' : tryNow ? '开始使用 ' : !ready && !agentsWaiting ? '接入 Agent ' : '查看 Agent ';
+    if (outdated.length) { next.href = '#accounts'; next.firstChild.textContent = '去更新 '; }
+    if (needsReview) { next.href = '#activity'; next.firstChild.textContent = '去核查 '; }
     next.onclick=event=>{if(needsReview){event.preventDefault();$('#protection-notice').scrollIntoView({block:'center'});$('#protection-notice button')?.focus({preventScroll:true});}else if(!outdated.length&&tryNow){event.preventDefault();$('.usage-panel').scrollIntoView({block:'center'});$('#example-profile').focus({preventScroll:true});}};
     $('#journey-browser').classList.toggle('complete', usable.length > 0 && !outdated.length && !stale); $('#journey-agent').classList.toggle('complete', !!ready && !stale); $('#journey-use').classList.toggle('complete', experienced && !stale);
     $('#journey-browser-state').textContent = `${online.length} 个在线${outdated.length ? ` · ${outdated.length} 个扩展需更新` : ''}${profiles.length > online.length ? ` · ${profiles.length - online.length} 个未连接` : ''}`;
-    $('#journey-agent-state').textContent = configured.length ? configured.length+' 个已授权 · '+configured.filter(a=>a.connectionState==='connected').length+' 个已连接' : '创建 Agent 授权并导入配置';
+    $('#journey-agent-state').textContent = configured.length ? configured.length+' 个已授权 · '+configured.filter(a=>a.connectionState==='connected').length+' 个已连接' : '还没有授权';
     const root = $('#overview-browsers'), nextBrowserKey=JSON.stringify([profiles.map(p=>[p.id,p.label,p.online,p.capabilities]),summary.requiredExtensionCapability,stale]);
     if(browserKey!==nextBrowserKey){root.replaceChildren();browserKey=nextBrowserKey;
-    if (!profiles.length) { const empty = el('div', undefined, 'browser-empty'); empty.append(el('span','＋','empty-symbol'),el('h3','浏览器还没连接'),el('p','连接后，这里会显示你给每个 Chrome 起的名称。')); const link = el('a','连接第一个浏览器 →','text-link'); link.href='#accounts'; empty.append(link); root.append(empty); }
+    if (!profiles.length) { const empty = el('div', undefined, 'browser-empty'); empty.append(el('span','＋','empty-symbol'),el('h3','还没有浏览器')); const link = el('a','连接第一个浏览器 →','text-link'); link.href='#accounts'; empty.append(link); root.append(empty); }
     for (const profile of profiles) {
       const row = el('div',undefined,'browser-summary'), icon = el('span',profileInitial(profile.label),'browser-avatar'), text = el('div'), link = el('a','管理 →','text-link');
-      // 带上 profile：浏览器页会把这一个的卡片标出来并滚到眼前，和上面的“管理全部”区分开。
+      // 带上 profile：浏览器页会把这一个的卡片标出来并滚到眼前，和上面的“全部”区分开。
       link.href='#accounts?profile='+encodeURIComponent(profile.id); link.setAttribute('aria-label',`管理 ${profileLabel(profile, profiles)}`);
       const refreshNeeded = needsExtensionRefresh(profile, summary.requiredExtensionCapability);
-      text.append(el('h3',profileLabel(profile, profiles)),el('p',stale ? '上次状态，等待更新' : refreshNeeded ? extensionRefreshInstruction(profile) : profile.online ? '已连接 · 保留此 Chrome 的登录状态' : isPaused(profile) ? '已暂停 · 到这个 Chrome 的扩展里点“继续连接”' : '未连接 · 打开原 Chrome 后继续',profile.online && !refreshNeeded && !stale ? 'connected-text' : 'muted')); row.append(icon,text,link); root.append(row);
+      text.append(el('h3',profileLabel(profile, profiles)),el('p',stale ? '上次的状态' : refreshNeeded ? extensionRefreshInstruction(profile) : profile.online ? '已连接' : isPaused(profile) ? '已暂停 · 到扩展里点“继续连接”' : '未连接 · 打开 Chrome 会自动连上',profile.online && !refreshNeeded && !stale ? 'connected-text' : 'muted')); row.append(icon,text,link); root.append(row);
     }
     }
     const select = $('#example-profile'), previous = select.value, nextChoicesKey=JSON.stringify([profiles.map(p=>[p.id,p.label,p.online,p.capabilities]),summary.requiredExtensionCapability]);
-    if(choicesKey!==nextChoicesKey){choicesKey=nextChoicesKey;select.replaceChildren(); const placeholder = el('option',usable.length ? '选择一个已连接的浏览器' : outdated.length ? '更新扩展后可试用' : '连接浏览器后可试用'); placeholder.value=''; select.append(placeholder);
+    if(choicesKey!==nextChoicesKey){choicesKey=nextChoicesKey;select.replaceChildren(); const placeholder = el('option',usable.length ? '选择浏览器' : outdated.length ? '更新扩展后可试用' : '连接浏览器后可试用'); placeholder.value=''; select.append(placeholder);
     for (const p of profiles) { const refreshNeeded = needsExtensionRefresh(p,summary.requiredExtensionCapability),option = el('option',profileLabel(p, profiles)+(refreshNeeded?'（扩展需更新）':p.online?'':'（未连接）')); option.value=p.id; option.disabled=!p.online||refreshNeeded; select.append(option); }
     select.value=profiles.some(p=>p.id===previous)?previous:profiles.length===1&&online.length===1?online[0].id:'';}
     select.disabled=!usable.length||stale; updateExample();
     const connections = $('#connection-summary'); connections.replaceChildren();
     const service=el('div');service.append(el('strong','当前服务'),el('span',summary.serviceUrl||location.origin));connections.append(service);
-    const agentLink=el('a','查看 Agent 连接与标签页占用 →','text-link');agentLink.href='#agents';connections.append(agentLink);
-    connections.append(el('p','浏览器与 Agent 都接入这个服务；已授权不等于正在连接。','muted'));
+    const agentLink=el('a','Agent 连接 →','text-link');agentLink.href='#agents';connections.append(agentLink);
     const protection = summary.protection, notice = $('#protection-notice');
     notice.hidden = !protection?.unknown;
     const nextProtectionKey = protectionNoticeKey(protection, profiles, stale, summary.checkedAt);
     if (nextProtectionKey !== protectionKey) {
       protectionKey = nextProtectionKey; notice.replaceChildren();
       if (protection?.unknown) {
-        notice.append(el('strong', `有 ${protection.unknown} 条操作需要核查`), el('p', '这些操作可能已生效，对应目标暂时受到保护。先检查原页面，再确认结果；不会自动重复执行。'));
+        notice.append(el('strong', `有 ${protection.unknown} 条操作需要核查`), el('p', '可能已经生效。先看原页面，再解除保护；不会自动重做。'));
         for (const item of protection.profiles.filter(item=>item.unknown)) {
           const profile = profiles.find(p=>p.id===item.profileId), name = profile ? profileLabel(profile, profiles) : item.label ? `${item.label} · ${item.profileId.slice(0, 8)}` : item.profileId;
           const row = el('div', undefined, 'protection-profile'), control = button(`${name} · 核查 ${item.unknown} 条`, ()=>onReview(item.profileId), 'secondary', ()=>!stale);
@@ -175,7 +173,7 @@ export function initializeWorkspace({ el, button, run, onNavigate, onRefresh, on
           if (item.online === false) {
             const offer = canOfferAbandon(item, summary.checkedAt);
             if (offer) { const abandon = button('放弃此配置…', node=>onAbandon(item.profileId, node), 'danger', ()=>!stale); abandon.setAttribute('aria-label', `放弃此配置…（${name}）`); abandon.disabled = stale; row.append(abandon); }
-            row.append(el('small', `未连接，${lastSeenText(item, summary.checkedAt)}。${offer ? '扩展重装过或换了文件夹的，到“浏览器”里点“重新连接”接回后核查；这个 Chrome 配置已经不存在时，才放弃它的待核查记录。' : `请打开原来的 Chrome 继续连接后再核查；超过 ${ABANDON_AFTER_HOURS} 小时没有出现，才可以放弃这个配置。扩展重装过或换了文件夹的，到“浏览器”里点“重新连接”。`}`, 'protection-offline'));
+            row.append(el('small', `未连接，${lastSeenText(item, summary.checkedAt)}。${offer ? '扩展重装或换过文件夹的，到“浏览器”点“重新连接”再核查；这个 Chrome 配置已经删掉的，才放弃。' : `打开原来的 Chrome 再核查；扩展重装或换过文件夹的，到“浏览器”点“重新连接”。离线满 ${ABANDON_AFTER_HOURS} 小时才能放弃。`}`, 'protection-offline'));
           }
           notice.append(row);
         }
@@ -187,9 +185,9 @@ export function initializeWorkspace({ el, button, run, onNavigate, onRefresh, on
     const refreshNeeded = profile && needsExtensionRefresh(profile, summary.requiredExtensionCapability);
     const remoteOnly = !summary?.unified && !agents?.some(a=>a.connection==='configured') && summary?.remote.state === 'connected';
     const outsideRemoteScope = profile && remoteOnly && Array.isArray(summary.remote.profiles) && !summary.remote.profiles.includes(profile.id);
-    $('#example-prompt').textContent = refreshNeeded ? extensionRefreshInstruction(profile) : outsideRemoteScope ? '此浏览器未授权给远程服务器。请到“远程服务器”明确选择允许的浏览器后再使用。' : profile ? trialPrompt(profile) : $('#example-profile').value ? '所选浏览器尚未连接。打开原 Chrome 后继续，这里不会自动切换到其他账号。' : '选择浏览器后，这里会生成可以直接发送给 Agent 的试用指令。';
+    $('#example-prompt').textContent = refreshNeeded ? extensionRefreshInstruction(profile) : outsideRemoteScope ? '这个浏览器没授权给远程服务器。' : profile ? trialPrompt(profile) : $('#example-profile').value ? '没连接，请打开这个 Chrome。' : '先选浏览器。';
     $('#copy-example').disabled=!profile||stale||!!outsideRemoteScope||!!refreshNeeded;
-    $('#example-note').textContent=refreshNeeded?'刷新后，这里会自动恢复同一个浏览器的试用指令，无需重新配对。':profile?'指令包含所选浏览器的固定 ID，同名或改名时也能确认目标。这个任务只读取页面信息。':'还没有在线浏览器时，先完成左侧连接步骤。';
+    $('#example-note').textContent=refreshNeeded?'更新后不用重新配对。':profile?'只读，不改网页。':'';
   }
   $('#example-profile').onchange=updateExample;
   $('#copy-example').onclick=e=>void run(e.currentTarget,()=>copyText($('#example-prompt').textContent,e.currentTarget),()=>{updateExample();return !$('#copy-example').disabled;});

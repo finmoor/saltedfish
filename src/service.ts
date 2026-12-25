@@ -167,7 +167,7 @@ export class BrowserService {
   listProfiles(principal: Principal = adminPrincipal) {
     const online = this.broker.listProfiles().map(profile => {
       const extensionReload = staleCodeHint(profile), peers = this.extensionPeers(profile.id);
-      const extensionConflict = peers.length ? `和${this.peerNames(peers, principal)}装的不是同一份 SaltedFish 扩展（扩展 ID 不同，多半是从不同文件夹加载的）。同一个 Chrome 里两边同时调试时，Chrome 会断开后连上的一方（报 DEBUGGER_CONFLICT）。请用户把这些配置都改成从同一个文件夹加载：移除其中一边的扩展，在管理页“浏览器”对它点“重新连接”拿配对码，再从另一边的文件夹加载。` : '';
+      const extensionConflict = peers.length ? `和${this.peerNames(peers, principal)}装的不是同一份扩展，同时调试会互相断开（DEBUGGER_CONFLICT）。都改成从同一个文件夹加载：移除其中一边的扩展，从另一边的文件夹重新加载，再到管理页“浏览器”点它的“重新连接”拿配对码。` : '';
       return extensionReload || extensionConflict ? { ...profile, ...(extensionReload ? { extensionReload } : {}), ...(extensionConflict ? { extensionConflict } : {}) } : profile;
     }), ids = new Set(online.map(profile => profile.id));
     return [...online, ...this.state.knownProfiles().filter(profile => !ids.has(profile.id)).map(profile => { const offline = this.broker.offlineReason(profile.id); return offline ? { ...profile, offline } : profile; })].filter(profile => allowsProfile(principal, profile.id));

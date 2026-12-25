@@ -25,7 +25,7 @@ const DOTTED = /^\d+(?:\.\d+)*$/;
 export function staleCodeHint(profile) {
   const code = profile.codeVersion || LAST_WITHOUT_CODE_VERSION;
   if (!profile.version || !DOTTED.test(profile.version) || !DOTTED.test(code) || !isNewerVersion(profile.version, code)) return '';
-  return `扩展文件已是 ${profile.version}，后台还在跑${profile.codeVersion ? ` ${code} 的` : '旧'}代码。到 chrome://extensions 找到 SaltedFish 点重新加载，名称和配对都会保留。`;
+  return `扩展文件已是 ${profile.version}，后台还在跑${profile.codeVersion ? ` ${code} 的` : '旧'}代码。到 chrome://extensions 重新加载 SaltedFish，名称和配对都在。`;
 }
 
 /**
@@ -37,7 +37,7 @@ export function readOnlyBroken(profile) {
   return Number(/Chrome\/(\d+)/.exec(profile.userAgent ?? '')?.[1]) >= 159 && DOTTED.test(code) && isNewerVersion('0.3.39', code);
 }
 
-export const SELF_UPDATE_STEPS = '点这个 Chrome 工具栏上的 SaltedFish 图标，点“去设置页更新”，在打开的设置页里点“更新”。第一次会让你选扩展所在的文件夹，Chrome 问是否允许编辑时选允许。';
+export const SELF_UPDATE_STEPS = '点这个 Chrome 工具栏上的 SaltedFish，点“去设置页更新”，再点“更新”。第一次要选扩展的文件夹，并允许编辑。';
 
 /**
  * 服务要求的能力这个扩展还没有。有一键更新的扩展照常点“更新”；更早的扩展要手动换一次文件，
@@ -46,5 +46,5 @@ export const SELF_UPDATE_STEPS = '点这个 Chrome 工具栏上的 SaltedFish �
  */
 export function extensionRefreshInstruction(profile) {
   if (profile?.capabilities?.includes('self-update-v1')) return '扩展需要更新。' + SELF_UPDATE_STEPS;
-  return '扩展需要更新。这个 Chrome 加载的是 saltedfish install 打印的目录时，到 chrome://extensions 刷新 SaltedFish 就行；加载的是 ZIP 解压出来的文件夹时，下载新的扩展包，解压后覆盖原来的文件夹（路径不要变），再刷新。名称和配对都会保留。';
+  return '扩展需要更新。加载的是 saltedfish install 打印的目录，到 chrome://extensions 刷新 SaltedFish 就行；是 ZIP 解压的文件夹，先下载新的扩展包覆盖它（路径别变），再刷新。';
 }

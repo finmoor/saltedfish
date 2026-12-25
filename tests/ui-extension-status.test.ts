@@ -29,7 +29,7 @@ test('弹窗：后台报告连接出错时，状态条显示后台给的说明�
 
 test('弹窗：正常连接时状态条标记为 connected，不套用出错样式', async t => {
   const {status:node,doc} = await mountStatus(t, { state: 'connected', message: '已连接本机服务' });
-  assert.equal(node.textContent, '可供 Agent 使用 · 当前空闲'); assert.equal(node.dataset.state, 'connected');
+  assert.equal(node.textContent, '可用 · 空闲'); assert.equal(node.dataset.state, 'connected');
   assert.equal(doc.querySelector('#browser-control-title')!.textContent,'浏览器控制');
   assert.equal(doc.querySelector('#pause-toggle')!.textContent,'暂停所有 Agent');
   assert.equal(doc.querySelector('#activity')!.textContent,'');
@@ -37,11 +37,11 @@ test('弹窗：正常连接时状态条标记为 connected，不套用出错样�
 
 test('浏览器忙碌时显示操作数量，暂停时不误报可供使用或空闲',async t=>{
  const {status:node,doc}=await mountStatus(t,{state:'connected',message:'已连接本机服务'},{activities:[{tabId:7,operation:'page.action'}]});
- assert.equal(node.textContent,'可供 Agent 使用 · 正在执行 1 项操作');assert.match(doc.querySelector('#activity')!.textContent,/标签 7/);
+ assert.equal(node.textContent,'可用 · 正在执行 1 项操作');assert.match(doc.querySelector('#activity')!.textContent,/标签 7/);
 });
 test('暂停当前浏览器后显示恢复入口，即使后台残留connected也不显示可用',async t=>{
  const {status:node,doc}=await mountStatus(t,{state:'connected',message:'已连接本机服务'},{enabled:false});
- assert.equal(node.textContent,'已暂停所有 Agent · 可手动使用');assert.equal(node.dataset.state,'paused');assert.equal(doc.querySelector('#pause-toggle')!.textContent,'继续连接');
+ assert.equal(node.textContent,'已暂停');assert.equal(node.dataset.state,'paused');assert.equal(doc.querySelector('#pause-toggle')!.textContent,'继续连接');
  assert.match(doc.querySelector('#pause-toggle')!.getAttribute('aria-label')!,/个人/);
 });
 test('重连中保留真实连接原因，不显示可供Agent使用',async t=>{

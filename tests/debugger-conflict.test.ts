@@ -28,7 +28,7 @@ test('chrome_profiles：同机在线、扩展 ID 不同的配置互相带 extens
   assert.equal(listed.ok, true, JSON.stringify(listed.error));
   const byId = new Map((listed.data as { profiles: Listed[] }).profiles.map(profile => [profile.id, profile]));
   assert.equal(byId.get(office.id)!.extensionId, FOLDER_A, '服务记下了握手带的扩展 ID');
-  assert.match(byId.get(personal.id)!.extensionConflict!, /和“工作”、“备用”装的不是同一份 SaltedFish 扩展.*同一个文件夹加载/);
+  assert.match(byId.get(personal.id)!.extensionConflict!, /和“工作”、“备用”装的不是同一份扩展.*同一个文件夹加载/);
   assert.match(byId.get(office.id)!.extensionConflict!, /和“个人”装的不是同一份/);
   assert.doesNotMatch(byId.get(office.id)!.extensionConflict!, /备用/, '同一份扩展不算冲突');
   assert.doesNotMatch(byId.get(personal.id)!.extensionConflict!, /别的电脑/, '别的电脑上的浏览器不在同一个 Chrome 里');

@@ -6,14 +6,14 @@ import {clientReloadHint} from './client-hints.js';
 export function initializeProduct({ call, request, el, button, run, status, getProfiles, onReview, isActive, onClients }) {
   const $ = selector => document.querySelector(selector);
   // 用过浏览器的 Agent 已经有了，概览就不再摆试用卡片，这里也不再指向它。
-  const trialHint = () => $('.usage-panel')?.hidden ? '在聊天里让它列出某个浏览器的标签页试试' : '发送概览中的试用指令';
+  const trialHint = () => $('.usage-panel')?.hidden ? '让它列出浏览器的标签页试试' : '发概览里的试用指令';
   let updating = false, taskRequest = 0, taskOffset = 0, taskNext = null, detailState, detailRequest = 0, workflowOffset = 0, workflowNext = null, workflowRequest = 0;
   let tabRequest = 0, tabProfile, profilesReady = false;
   let pendingTask;
   let clientsReady = false, historyReady = false, detecting, clientGeneration=0, loadedWorkflowProfile;
   let detailView, detailLoading = false;
   const editor = createEditor({ el, status, profileId: () => $('#task-profile').value });
-  const stateLabels = { queued: '排队中', running: '进行中', pausing: '将在本步结束后暂停', paused: '已暂停', cancelling: '将在本步结束后取消', cancelled: '已取消', succeeded: '已完成', failed: '未完成', needs_review: '请核查结果', interrupted: '服务中断，请核查' };
+  const stateLabels = { queued: '排队中', running: '进行中', pausing: '这一步做完就暂停', paused: '已暂停', cancelling: '这一步做完就取消', cancelled: '已取消', succeeded: '已完成', failed: '未完成', needs_review: '待核查', interrupted: '已中断，待核查' };
   const stepLabels = { 'page.action': '页面操作', 'page.wait': '核验页面', 'page.navigate': '页面导航', 'page.upload': '上传文件', 'page.dialog': '处理弹窗', 'tabs.wait': '跟随新标签页', 'page.evaluate': '页面脚本',
     'page.screenshot':'页面截图','page.inspect':'读取页面','page.cdp':'浏览器协议命令',
     'network.start':'开始捕获网络','network.stop':'停止捕获网络','network.body':'读取响应正文','network.wait':'等待网络响应',
@@ -33,37 +33,37 @@ export function initializeProduct({ call, request, el, button, run, status, getP
   function downloadJson(value, name) { const url = URL.createObjectURL(new Blob([JSON.stringify(value, null, 2)], { type: 'application/json' })); const link = el('a'); link.href = url; link.download = name; link.click(); setTimeout(() => URL.revokeObjectURL(url), 1000); }
   function currentTarget() {
     const profileId = $('#task-profile').value, selected = $('#task-tab').value;
-    if (!profileId || !selected) throw new Error('先选择已连接的浏览器和目标标签页。');
+    if (!profileId || !selected) throw new Error('先选浏览器和标签页。');
     return { profileId, tabId: Number(selected) };
   }
   async function refreshTabs() {
     const select = $('#task-tab'), profileId = $('#task-profile').value, previous = tabProfile === profileId ? select.value : '', sequence = ++tabRequest;
     tabProfile = profileId;
     const placeholder = text => { const option = el('option', text); option.value = ''; select.replaceChildren(option); };
-    placeholder('正在读取标签页…'); select.disabled = true;
-    if (!profileId) { placeholder('先选择浏览器'); return; }
-    if (!getProfiles().find(profile => profile.id === profileId)?.online) { placeholder('此浏览器未连接，请打开原 Chrome 后继续'); return; }
+    placeholder('正在读取…'); select.disabled = true;
+    if (!profileId) { placeholder('先选浏览器'); return; }
+    if (!getProfiles().find(profile => profile.id === profileId)?.online) { placeholder('未连接，请打开这个 Chrome'); return; }
     try {
       const tabs = await call('chrome_tabs', { profileId, limit: 1000 });
       if (sequence !== tabRequest || profileId !== $('#task-profile').value) return;
-      placeholder('请选择目标标签页');
+      placeholder('请选择');
       for (const tab of tabs.items) { const option = el('option', `${tab.title || '无标题'} · ${tab.tabId}`); option.value = String(tab.tabId); select.append(option); }
       if (previous && [...select.options].some(option => option.value === previous)) select.value = previous;
-      else { select.value = ''; if (previous) status.textContent = '原目标标签页已不可用，请重新明确选择。'; }
-    } catch (error) { if (sequence === tabRequest) placeholder('读取失败，请刷新标签页'); throw error; }
+      else { select.value = ''; if (previous) status.textContent = '原来的标签页已经不在，请重选。'; }
+    } catch (error) { if (sequence === tabRequest) placeholder('读取失败，请刷新'); throw error; }
     finally { if (sequence === tabRequest) select.disabled = false; }
   }
   // force：用户主动触发（例如切换账号）的刷新不能因为后台轮询正在读取就被跳过；较早发出的读取返回后按序号丢弃。
   async function refreshTasks(force = false) {
     if (updating && !force) return;
-    if (!$('#task-profile').value) { $('#task-list').replaceChildren(el('p','先选择浏览器，再查看或编排任务。','empty')); $('#task-page-label').textContent=''; $('#task-prev').disabled=$('#task-next').disabled=true; return; }
+    if (!$('#task-profile').value) { $('#task-list').replaceChildren(el('p','先选浏览器。','empty')); $('#task-page-label').textContent=''; $('#task-prev').disabled=$('#task-next').disabled=true; return; }
     updating = true; const sequence = ++taskRequest;
     try {
       const profileId = $('#task-profile').value, offset = taskOffset, query = $('#task-search').value, filter = $('#task-filter').value, data = await call('chrome_tasks', { profileId, offset, limit: 10, query, ...(filter ? { status: filter } : {}) });
       if (sequence !== taskRequest || profileId !== $('#task-profile').value || offset !== taskOffset || query !== $('#task-search').value || filter !== $('#task-filter').value) return;
       const root = $('#task-list'); root.className = '';
       taskNext = data.nextOffset; $('#task-page-label').textContent = `${data.total} 项 · 第 ${Math.floor(taskOffset / 10) + 1} 页`; $('#task-prev').disabled = taskOffset === 0; $('#task-next').disabled = taskNext === null;
-      if (!data.items.length) root.replaceChildren(el('p', '这个浏览器还没有任务。新建一次，或运行已保存的流程。', 'empty'));
+      if (!data.items.length) root.replaceChildren(el('p', '还没有任务。', 'empty'));
       const existing=new Map([...root.querySelectorAll('.task-row')].map(row=>[row.dataset.taskKey,row])),retained=new Set();let position=0;
       for (const task of data.items) {
         const key=profileId+'/'+task.id;let row=existing.get(key);
@@ -79,25 +79,25 @@ export function initializeProduct({ call, request, el, button, run, status, getP
         retained.add(row);if(root.children[position]!==row)root.insertBefore(row,root.children[position]||null);position++;
       }
       if(data.items.length)for(const node of [...root.childNodes])if(!retained.has(node))node.remove();
-      $('#task-live').textContent = `每个浏览器独立排队 · ${new Date().toLocaleTimeString()} 已更新`;
+      $('#task-live').textContent = `${new Date().toLocaleTimeString()} 已更新`;
     } finally { if (sequence === taskRequest) updating = false; }
   }
   function renderTaskStep(step) {
     const states = { pending: '未开始', running: '执行中', succeeded: '已完成', failed: '失败', unknown: '结果待确认', skipped:'已跳过' };
-    const verification = { pending: '页面结果检查尚未完成', matched: '页面结果已核验', unconfirmed: '页面结果未确认，禁止重复提交' };
+    const verification = { pending: '结果还没核验', matched: '结果已核验', unconfirmed: '结果未确认，不要重复提交' };
     const row = el('li', `${stepName(step)} · ${states[step.state]||step.state}`);
     if(Number.isInteger(step.executions)&&step.executions>0)row.append(el('div',`已执行 ${step.executions} 次`,'muted'));
     if (step.verification) row.append(el('div', verification[step.verification], 'muted'));
     if (step.outcome) {
       const explanation = step.outcome === 'not_dispatched'
-        ? '本步目标输入未派发；此前完成步骤保留。'
-        : '本步可能已产生影响，请先核查页面。';
+        ? '这一步没有发出，之前完成的保留。'
+        : '这一步可能已经生效，请先看页面。';
       row.append(el('div', explanation, 'muted'));
     }
     if (step.operationId) row.append(el('br'), el('code', step.operationId));
     if (step.artifactId) {
       const result=el('div',undefined,'step-result');result.append(el('span','结果文件：','muted'),el('code',step.artifactId));
-      if(['png','json'].includes(step.artifactType))result.append(button(step.artifactType==='png'?'查看步骤截图':'下载步骤结果',async()=>{
+      if(['png','json'].includes(step.artifactType))result.append(button(step.artifactType==='png'?'看截图':'下载结果',async()=>{
         const url=await request(`/results/${encodeURIComponent(step.artifactId)}`,'GET',undefined,true);
         if(!row.isConnected||!$('#task-detail').open){URL.revokeObjectURL(url);return;}
         if(step.artifactType==='png'){
@@ -134,14 +134,14 @@ export function initializeProduct({ call, request, el, button, run, status, getP
       const title = el('h3'), progress = el('p'), actions = el('div', undefined, 'row-actions');
       const advice = el('div'), steps = el('ol'), attachments = el('div');
       const view = { key, title, progress, advice, steps, attachments, diagnostic, screenshot: undefined, recoveryButton: undefined };
-      actions.append(button('刷新详情', () => showTask(profileId, taskId)), button('显示目标窗口', () => call('chrome_focus_tab', { profileId, tabId: view.diagnostic.task.tabId })));
-      actions.append(button('查看操作记录', async () => {
+      actions.append(button('刷新', () => showTask(profileId, taskId)), button('显示窗口', () => call('chrome_focus_tab', { profileId, tabId: view.diagnostic.task.tabId })));
+      actions.append(button('操作记录', async () => {
         $('#task-detail').close();
         // 走操作记录页自己的 open()：回到“待核查”第 1 页，不沿用上次的筛选和页码。对话框已关闭，失败只能报告在页面状态栏。
         try { await onReview(profileId); } catch (error) { if (error.code !== 'STALE_SESSION') { status.dataset.error = 'true'; status.textContent = error.message; } }
       }));
       actions.append(button('导出诊断', () => downloadJson(view.diagnostic, `chrome-task-${taskId}.json`)));
-      view.screenshot = button('查看故障截图', async () => {
+      view.screenshot = button('看故障截图', async () => {
         const artifact = view.diagnostic.task.screenshotArtifactId;
         if (!artifact) return;
         const url = await request(`/results/${artifact}`, 'GET', undefined, true);
@@ -150,7 +150,7 @@ export function initializeProduct({ call, request, el, button, run, status, getP
         image.onload = image.onerror = () => URL.revokeObjectURL(url); image.src = url;
         attachments.replaceChildren(image);
       });
-      view.recoveryButton = button('核查后编辑剩余步骤', async () => {
+      view.recoveryButton = button('编辑剩余步骤', async () => {
         if (detailView !== view || detailState?.profileId !== profileId || detailState?.taskId !== taskId || !$('#task-detail').open) return;
         const generation = detailRequest;
         detailState.editing = true;
@@ -168,7 +168,7 @@ export function initializeProduct({ call, request, el, button, run, status, getP
     view.diagnostic = diagnostic; view.title.textContent = task.name;
     view.progress.textContent = `${stateLabels[task.status]} · ${task.nextStep} / ${task.steps.length} 步`;
     const executions=task.steps.reduce((total,step)=>total+(Number.isInteger(step.executions)?step.executions:0),0);
-    if(executions)view.progress.textContent+=` · 累计执行 ${executions} 次（含循环与控制步骤）`;
+    if(executions)view.progress.textContent+=` · 累计执行 ${executions} 次`;
     view.advice.replaceChildren();
     if (task.reason) view.advice.append(el('h3', diagnostic.advice.title), el('p', diagnostic.advice.next, 'muted'), el('code', task.reason));
     view.steps.replaceChildren(...task.steps.map(renderTaskStep));
@@ -192,25 +192,25 @@ export function initializeProduct({ call, request, el, button, run, status, getP
     try { draft = await call('chrome_task_recovery', { profileId, taskId: task.id, fromStep: Math.min(task.nextStep, task.steps.length - 1) }); }
     catch (error) { if (!current()) return; throw error; }
     if (!current() || root.querySelector('.recovery-editor')) return;
-    const area = el('div', undefined, 'recovery-editor'), start = choose([['','请选择起始步骤'], ...task.steps.map((step, index) => [String(index), `${index + 1}. ${stepName(step)} · ${step.state === 'succeeded' ? '已完成' : step.state === 'skipped' ? '已跳过' : step.state === 'unknown' ? '结果待核查' : '未确认完成'}`])], '');
-    const checked = input(); checked.type = 'checkbox'; const acknowledgement = field('我已核对页面与已完成步骤', checked); acknowledgement.className = 'check';
-    area.append(el('p', '这会载入新的编辑草稿。原任务不会重跑，未知操作需要逐条核查后解除保护。', 'muted'), field('从哪一步重新编辑', start), acknowledgement);
+    const area = el('div', undefined, 'recovery-editor'), start = choose([['','选择起始步骤'], ...task.steps.map((step, index) => [String(index), `${index + 1}. ${stepName(step)} · ${step.state === 'succeeded' ? '已完成' : step.state === 'skipped' ? '已跳过' : step.state === 'unknown' ? '待核查' : '未确认完成'}`])], '');
+    const checked = input(); checked.type = 'checkbox'; const acknowledgement = field('我已核对页面和已完成的步骤', checked); acknowledgement.className = 'check';
+    area.append(el('p', '会载入新草稿，原任务不重跑。待核查的操作要逐条解除保护。', 'muted'), field('从哪一步开始', start), acknowledgement);
     for (const operation of draft.operationsToCheck) {
       let released = false;
-      const release = button(`解除已核查操作 ${operation.id.slice(0, 8)} 的保护`, guardedAction(async () => {
-        if (!checked.checked) throw new Error('请先核查页面并勾选确认。');
+      const release = button(`解除操作 ${operation.id.slice(0, 8)} 的保护`, guardedAction(async () => {
+        if (!checked.checked) throw new Error('请先核对页面并勾选。');
         await call('chrome_recover_operation', { operationId: operation.id, acknowledged: true });
         if (!current()) return;
         // 成功提示写进对话框：此时全局状态栏在 modal 之外（inert，且被遮罩压暗），读屏和用户都看不到。已解除的操作不再提供可点的按钮。
         released = true; release.textContent = `已解除操作 ${operation.id.slice(0, 8)} 的保护`;
-        const feedback = $('#task-detail [data-feedback]'); feedback.dataset.error = 'false'; feedback.textContent = '已解除这条操作的保护；尚未执行任何剩余步骤。';
+        const feedback = $('#task-detail [data-feedback]'); feedback.dataset.error = 'false'; feedback.textContent = '已解除保护，剩余步骤还没执行。';
       }), 'secondary', () => current() && !released);
       area.append(release);
     }
     const parameters = el('div', undefined, 'parameter-fields');
     for (const item of draft.source?.parameters || []) { const control = input(item.description || item.name); control.dataset.parameter = item.name; parameters.append(field(item.name, control)); } area.append(parameters);
-    area.append(button('载入待编辑草稿', guardedAction(async () => {
-      if (!checked.checked || start.value === '') throw new Error('先核查页面并明确选择起始步骤。');
+    area.append(button('载入草稿', guardedAction(async () => {
+      if (!checked.checked || start.value === '') throw new Error('请先核对页面，再选起始步骤。');
       const fromStep = Number(start.value); let plan;
       if (draft.source) {
         const values = Object.fromEntries([...parameters.querySelectorAll('input')].map(control => [control.dataset.parameter, control.value]));
@@ -227,8 +227,8 @@ export function initializeProduct({ call, request, el, button, run, status, getP
       $('#task-profile').value = profileId;
       await refreshTabs();
       if (!current()) return;
-      const option = el('option', '请选择核查后的目标标签页'); option.value = ''; $('#task-tab').prepend(option); $('#task-tab').value = '';
-      $('#task-detail').close(); detailState = undefined; location.hash = 'tasks'; status.textContent = '草稿已载入，请核对目标、补齐内容后再提交。';
+      const option = el('option', '请选择标签页'); option.value = ''; $('#task-tab').prepend(option); $('#task-tab').value = '';
+      $('#task-detail').close(); detailState = undefined; location.hash = 'tasks'; status.textContent = '草稿已载入，核对后再提交。';
     }), 'secondary', current));
     if (current()) root.append(area);
   }
@@ -240,33 +240,33 @@ export function initializeProduct({ call, request, el, button, run, status, getP
   }
   async function refreshWorkflows() {
     const sequence = ++workflowRequest, profileId = $('#task-profile').value, root = $('#workflow-list'); root.className = ''; root.replaceChildren();
-    if (!profileId) { root.append(el('p','选择浏览器后查看属于它的流程。','empty')); $('#workflow-page-label').textContent=''; $('#workflow-prev').disabled=$('#workflow-next').disabled=true; return; }
+    if (!profileId) { root.append(el('p','先选浏览器。','empty')); $('#workflow-page-label').textContent=''; $('#workflow-prev').disabled=$('#workflow-next').disabled=true; return; }
     const archived = $('#workflow-view').value === 'archived';
     const data = await call('chrome_workflows', { profileId, offset: workflowOffset, limit: 10, archived, summary: true });
     if (sequence !== workflowRequest || profileId !== $('#task-profile').value) return;
     loadedWorkflowProfile = profileId;
     if (!data.items.length && workflowOffset > 0) { workflowOffset = Math.max(0, workflowOffset - 10); return refreshWorkflows(); }
     workflowNext = data.nextOffset; $('#workflow-page-label').textContent = `${data.total} 项 · 第 ${Math.floor(workflowOffset / 10) + 1} 页`; $('#workflow-prev').disabled = workflowOffset === 0; $('#workflow-next').disabled = workflowNext === null;
-    if (!data.items.length) { root.append(el('p', '保存一个成功流程，下次只填参数即可复用。', 'empty')); return; }
+    if (!data.items.length) { root.append(el('p', '还没有流程。', 'empty')); return; }
     for (const flow of data.items) {
       const card = el('article', undefined, 'workflow'), fields = el('div', undefined, 'parameter-fields'), preview = el('div', undefined, 'plan-preview'), actions = el('div', undefined, 'row-actions'); preview.hidden = true;
       let prepared, pendingRun, parameterRevision = 0;
       card.dataset.workflowId = flow.id;
-      card.append(el('h3', flow.definition.name), el('small', `${flow.stepCount} 步 · 版本 ${flow.version} · ${archived ? '已归档' : '当前浏览器'}`));
+      card.append(el('h3', flow.definition.name), el('small', `${flow.stepCount} 步 · 版本 ${flow.version}${archived ? ' · 已归档' : ''}`));
       if (flow.definition.description) card.append(el('p', flow.definition.description, 'muted'));
       for (const parameter of flow.definition.parameters) { const control = input(parameter.description || parameter.name); control.dataset.parameter = parameter.name; fields.append(field(parameter.name, control)); }
-      const execute = button('在选定标签页运行', async () => {
-        if (!prepared) throw new Error('请先预览本次参数。');
-        const target = currentTarget(); if (target.profileId !== profileId) throw new Error('浏览器已变化，请在当前浏览器重新选择流程。');
+      const execute = button('运行', async () => {
+        if (!prepared) throw new Error('请先预览。');
+        const target = currentTarget(); if (target.profileId !== profileId) throw new Error('浏览器已变化，请重新选流程。');
         const selected = prepared,requestRevision=parameterRevision; prepared = undefined;
         const payload={...target,workflowId:flow.id,revision:selected.revision,parameters:selected.parameters},key=JSON.stringify(payload);
         if(pendingRun?.key!==key)pendingRun={key,id:randomId()};
         try{await call('chrome_workflow_run',{...payload,submissionId:pendingRun.id});pendingRun=undefined;}
         catch(error){if(parameterRevision===requestRevision&&card.isConnected&&profileId===$('#task-profile').value)prepared=selected;throw error;}
-        status.textContent = '流程已加入这个浏览器的任务队列。'; await refreshTasks();
+        status.textContent = '已加入队列。'; await refreshTasks();
       }, 'secondary', () => !!prepared && profileId === $('#task-profile').value); execute.disabled = true;
       fields.addEventListener('input', () => { parameterRevision++; prepared = undefined; execute.disabled = true; preview.hidden = true; });
-      actions.append(button('预览本次步骤', async () => {
+      actions.append(button('预览', async () => {
         const requestedRevision = parameterRevision;
         const parameters = Object.fromEntries([...fields.querySelectorAll('input')].map(control => [control.dataset.parameter, control.value]));
         const data = await call('chrome_workflow_preview', { profileId, workflowId: flow.id, parameters });
@@ -277,22 +277,22 @@ export function initializeProduct({ call, request, el, button, run, status, getP
       const management = el('div', undefined, 'row-actions workflow-management');
       if (!archived) management.append(button('编辑', async () => { const full = await call('chrome_workflow_get', { profileId, workflowId: flow.id }); if (profileId !== $('#task-profile').value) return; if (editor.load(full.definition, full)) location.hash = 'tasks'; }));
       const history = button('版本历史', opener => workflowHistory(profileId, flow.id, opener)); history.dataset.history = '';
-      management.append(history, button('导出定义', async () => { const full = await call('chrome_workflow_get', { profileId, workflowId: flow.id }); downloadJson(full.definition, `workflow-${flow.id}.json`); }));
+      management.append(history, button('导出', async () => { const full = await call('chrome_workflow_get', { profileId, workflowId: flow.id }); downloadJson(full.definition, `workflow-${flow.id}.json`); }));
       management.append(button(archived ? '恢复使用' : '归档', async () => { await call('chrome_workflow_archive', { profileId, workflowId: flow.id, expectedRevision: flow.revision, archived: !archived }); await refreshWorkflows(); }));
-      if (archived) management.append(button('永久删除', async () => { if (!confirm(`永久删除「${flow.definition.name}」及其全部版本？此操作不能恢复。`)) return; await call('chrome_workflow_remove', { profileId, workflowId: flow.id, expectedRevision: flow.revision, confirmed: true }); await refreshWorkflows(); }, 'danger'));
+      if (archived) management.append(button('永久删除', async () => { if (!confirm(`永久删除「${flow.definition.name}」和它的全部版本？不能恢复。`)) return; await call('chrome_workflow_remove', { profileId, workflowId: flow.id, expectedRevision: flow.revision, confirmed: true }); await refreshWorkflows(); }, 'danger'));
       const copy = el('details'), name = input('副本名称'), destination = choose(getProfiles().map(profile => [profile.id, profileLabel(profile,getProfiles())]), profileId); name.value = `${flow.definition.name} · 副本`.slice(0, 100); name.maxLength = 100;
-      const controls = el('div', undefined, 'copy-fields'); controls.append(field('复制到浏览器', destination), field('新名称', name), button('创建副本', async () => { await call('chrome_workflow_copy', { profileId, workflowId: flow.id, toProfileId: destination.value, name: name.value }); status.textContent = '副本已保存到明确选择的账号，尚未运行。'; await refreshWorkflows(); }));
+      const controls = el('div', undefined, 'copy-fields'); controls.append(field('复制到', destination), field('名称', name), button('创建副本', async () => { await call('chrome_workflow_copy', { profileId, workflowId: flow.id, toProfileId: destination.value, name: name.value }); status.textContent = '副本已保存，还没运行。'; await refreshWorkflows(); }));
       copy.append(el('summary', '复制流程'), controls); card.append(management, copy); root.append(card);
     }
   }
   async function workflowHistory(profileId, workflowId, opener) {
     const data = await call('chrome_workflow_history', { profileId, workflowId }), root = $('#workflow-history-body'); root.replaceChildren();
-    root.append(el('h3', data.current.definition.name), el('p', '恢复会创建新版本；已提交任务仍使用提交时的计划。', 'muted'));
+    root.append(el('h3', data.current.definition.name), el('p', '恢复会新建一个版本，已提交的任务不受影响。', 'muted'));
     for (const version of data.versions) {
       const row = el('div', undefined, 'history-row'), preview = el('pre'); preview.hidden = true;
       row.append(el('p', `版本 ${version.version} · ${new Date(version.updatedAt || version.createdAt).toLocaleString()}${version.revision === data.current.revision ? ' · 当前' : ''}`));
-      const actions = el('div', undefined, 'row-actions'); actions.append(button('查看定义', async () => { const item = await call('chrome_workflow_get', { profileId, workflowId, revision: version.revision }); preview.textContent = JSON.stringify(item.definition, null, 2); preview.hidden = false; }));
-      if (!data.current.archivedAt && version.revision !== data.current.revision) actions.append(button('恢复为新版本', async () => { if (!confirm(`将版本 ${version.version} 恢复为新版本？当前版本仍保留。`)) return; await call('chrome_workflow_restore', { profileId, workflowId, revision: version.revision, expectedRevision: data.current.revision }); await refreshWorkflows(); await workflowHistory(profileId, workflowId, opener); }));
+      const actions = el('div', undefined, 'row-actions'); actions.append(button('查看', async () => { const item = await call('chrome_workflow_get', { profileId, workflowId, revision: version.revision }); preview.textContent = JSON.stringify(item.definition, null, 2); preview.hidden = false; }));
+      if (!data.current.archivedAt && version.revision !== data.current.revision) actions.append(button('恢复', async () => { if (!confirm(`恢复到版本 ${version.version}？会新建一个版本，当前版本保留。`)) return; await call('chrome_workflow_restore', { profileId, workflowId, revision: version.revision, expectedRevision: data.current.revision }); await refreshWorkflows(); await workflowHistory(profileId, workflowId, opener); }));
       row.append(actions, preview); root.append(row);
     }
     if (!$('#workflow-history').open) { returnFocusOnClose($('#workflow-history'), opener, () => historyEntry(workflowId)); $('#workflow-history').showModal(); }
@@ -300,16 +300,16 @@ export function initializeProduct({ call, request, el, button, run, status, getP
   async function setupHistory() {
     const data = await request('/setup/history'), root = $('#setup-history'); root.replaceChildren();
     historyReady = true;
-    if (!data.changes.length) root.append(el('p', '还没有接入记录。', 'empty'));
+    if (!data.changes.length) root.append(el('p', '没有记录。', 'empty'));
     for (const change of data.changes.slice(0, 10)) {
       const row = el('div', undefined, 'setup-history-row'); row.append(el('span', `${change.client}${change.createdAt ? ` · ${new Date(change.createdAt).toLocaleString()}` : ''}`));
-      if (change.canRestore) row.append(button('恢复接入前配置', async () => {
+      if (change.canRestore) row.append(button('恢复原配置', async () => {
         await request('/setup/restore', 'POST', { changeId: change.changeId });
-        status.textContent = '已恢复接入前的配置，备份仍保留。';
+        status.textContent = '已恢复原配置，备份还在。';
         invalidateClients();
         await detectClients();
       }));
-      else row.append(el('small', change.issue || '已恢复或配置另有变动')); root.append(row);
+      else row.append(el('small', change.issue || '已恢复，或配置有变动')); root.append(row);
     }
   }
   async function detectClients(preserveDrafts = false) {
@@ -341,17 +341,17 @@ export function initializeProduct({ call, request, el, button, run, status, getP
         const card = el('div', undefined, 'setup-card'), output = el('div', undefined, 'setup-result'), summary = el('small');
         card.dataset.client = client.client;
         card.append(el('h3', client.label));
-        const connectionLabels={configured:'已配置此安装',not_configured:'尚未接入',other_config:'已有其他连接',disabled:'已停用',invalid:'配置需要检查'};
+        const connectionLabels={configured:'已接入',not_configured:'未接入',other_config:'已有其他连接',disabled:'已停用',invalid:'需要检查'};
         const badge=el('span',connectionLabels[client.connection]||'等待检查',`setup-badge${['invalid','other_config','disabled'].includes(client.connection)?' warning':''}`);card.append(badge);
         if (client.error) card.append(el('p', client.error, 'state unknown'));
         else {
-          summary.textContent = client.note || (client.configExists ? '已有配置，接入前会保留备份。' : '确认接入后自动创建配置。');
+          summary.textContent = client.note || (client.configExists ? '已有配置，接入前会备份。' : '接入时自动创建配置。');
           if (client.connection !== 'not_configured') card.append(summary);
         }
           const ownApprovals = client.ownApprovals ?? client.client === 'pi', userOnly = client.userOnly ?? client.client === 'agy';
           const scope = choose([['default','默认用户配置'],...userOnly ? [] : [['project','指定项目目录']],['custom','指定配置文件']], 'default'), target = input('本机绝对路径'), format = choose([['v2','OpenCode 2'],['v1','OpenCode 1']], client.format||'v2');
           scope.className = 'setup-scope'; target.className = 'setup-target'; format.className = 'setup-format';
-          const trust = choose([['service','一次信任此浏览器 MCP（推荐）'],['preserve','保留现有审批'],['prompt','撤销一次信任，恢复审批']], 'service'); trust.className = 'setup-trust';
+          const trust = choose([['service','一次信任（推荐）'],['preserve','保留现有审批'],['prompt','恢复审批']], 'service'); trust.className = 'setup-trust';
           const choices = el('div', undefined, 'setup-choices'), targetField = field('项目目录或配置文件路径', target); targetField.hidden = true;
           let selectionRevision = 0;
           const selectionKey = () => JSON.stringify([scope.value, target.value, format.value, trust.value]);
@@ -362,15 +362,15 @@ export function initializeProduct({ call, request, el, button, run, status, getP
           choices.addEventListener('change', selectionChanged);
           choices.append(field('配置位置', scope), targetField); if (client.client === 'opencode') choices.append(field('配置格式', format));
           // pi 默认不逐次确认工具调用，SaltedFish 不改它的审批，没有选项。
-          if (client.client === 'pi') choices.append(el('small', 'pi 默认不逐次确认工具调用，接入后就能在获准使用的 Chrome 配置里用已登录的身份操作网站。要立即阻止访问，请在“客户端授权”里撤销。点击“预览接入”查看完整说明。'));
-          else if (ownApprovals) choices.append(el('small', clientReloadHint(client.client, client.label) + '。SaltedFish 不改应用内的审批设置。'));
-          else choices.append(field('浏览器工具授权', trust));
+          if (client.client === 'pi') choices.append(el('small', 'pi 默认不逐次确认，接入后就能用你已登录的身份操作网站。要停，到“访问权限”撤销。'));
+          else if (ownApprovals) choices.append(el('small', clientReloadHint(client.client, client.label) + '。它的审批设置不变。'));
+          else choices.append(field('审批', trust));
           if (ownApprovals) trust.value = 'preserve';
           // 口径与“预览接入”里的一次信任说明（src/client-setup.ts）一致；这里只说最要紧的几句，完整边界请看预览。
-          if (!ownApprovals) choices.append(el('small', '一次信任后，该 Agent 在它获准使用的 Chrome 配置里的操作（包括后续新增的工具）不再逐次确认；向导创建的凭据默认覆盖全部已配对配置。撤销只阻止之后的调用，已发出的操作不会撤回；要立即阻止访问，请在“客户端授权”里撤销。点击“预览接入”查看完整说明。'));
+          if (!ownApprovals) choices.append(el('small', '一次信任后，它的操作（含以后新增的工具）不再逐次确认，默认可用所有浏览器。要停，到“访问权限”撤销。'));
           format.onchange = () => { if (format.value === 'v1') trust.value = 'preserve'; trust.disabled = format.value === 'v1'; selectionChanged(); };
           if(format.value==='v1'){trust.value='preserve';trust.disabled=true;}
-          const advanced=el('details',undefined,'setup-advanced');advanced.append(el('summary','配置位置与授权选项'),el('p',client.target||'','path'),el('p',`${client.cliDetected?'已在标准位置检测到客户端':'未在标准位置检测到客户端；请确认已安装对应 Agent'}。${client.scope||''}`,'muted'),choices);card.append(advanced);
+          const advanced=el('details',undefined,'setup-advanced');advanced.append(el('summary','配置位置和审批'),el('p',client.target||'','path'),el('p',`${client.cliDetected?'已检测到客户端':'没检测到客户端，请确认已安装'}。${client.scope||''}`,'muted'),choices);card.append(advanced);
           const draft = drafts.get(client.client);
           if (draft) {
             scope.value = draft.scope || 'default'; target.value = draft.target || '';
@@ -384,24 +384,24 @@ export function initializeProduct({ call, request, el, button, run, status, getP
           if(client.connection==='configured')card.append(button('检查连接',async()=>{
             const revision=selectionRevision,result=await request('/setup/check','POST',{client:client.client,...selection(),...(client.client==='opencode'?{format:format.value}:{})});
             if(revision!==selectionRevision||!card.isConnected)return;
-            output.replaceChildren(el('p','连接检查通过','success-note'),el('p',`识别到 ${result.verification.profiles} 个浏览器配置。请${clientReloadHint(client.client, client.label)}，再${trialHint()}。`),el('small',`检查时间 ${new Date(result.checkedAt).toLocaleTimeString()} · 不代表 Agent 当前正在运行`));
+            output.replaceChildren(el('p','连接正常','success-note'),el('p',`能看到 ${result.verification.profiles} 个浏览器。${clientReloadHint(client.client, client.label)}，再${trialHint()}。`),el('small',`${new Date(result.checkedAt).toLocaleTimeString()} 检查`));
           },'setup-check'));
           const previewButton=button('预览接入', async () => {
             const requestedRevision = selectionRevision;
-            if (scope.value !== 'default' && !target.value.trim()) throw new Error('请填写明确的本机绝对路径。');
+            if (scope.value !== 'default' && !target.value.trim()) throw new Error('请填本机绝对路径。');
             const plan = await request('/setup/preview', 'POST', { client: client.client, ...selection(), trust: trust.value, ...(client.client === 'opencode' ? { format: format.value } : {}) });
             if (!card.isConnected || requestedRevision !== selectionRevision) return;
             output.replaceChildren(el('p', plan.target, 'path'), el('p', `${{'migrate-server':'把旧条目 feng-chrome 改名为','replace-server':'更新现有'}[plan.mode]||'添加'} saltedfish 条目。${plan.description}`));
             for (const note of plan.notices) output.append(el('p', note, 'muted'));
-            output.append(button(plan.trust === 'service' ? '信任并接入' : plan.trust === 'prompt' ? '撤销信任并保存' : '备份并接入', async () => {
+            output.append(button(plan.trust === 'service' ? '信任并接入' : plan.trust === 'prompt' ? '恢复审批并保存' : '备份并接入', async () => {
               if (requestedRevision !== selectionRevision) throw new Error('配置位置已变化，请重新预览。');
               choices.querySelectorAll('input,select').forEach(control => { control.disabled = true; });
               try {
                 const result = await request('/setup/apply', 'POST', { planId: plan.planId });
-                summary.textContent = result.trust === 'service' ? '已接入 · 已信任此浏览器 MCP' : result.trust === 'prompt' ? '已接入 · 后续工具由客户端审批' : '已接入 · 保留原审批规则';
-                badge.textContent='接入已保存';badge.classList.remove('warning');
-                const details=el('details');details.append(el('summary','查看连接检查详情'),el('p',result.target,'path'),el('p',`已验证 ${result.verification.tools} 个工具，${result.verification.profiles} 个配置。${result.note}`));
-                output.replaceChildren(el('p','接入已保存，连接检查通过。','success-note'),el('p',`下一步：${clientReloadHint(client.client, client.label)}，然后${trialHint()}。`),details); await setupHistory();
+                summary.textContent = result.trust === 'service' ? '已接入 · 已信任' : result.trust === 'prompt' ? '已接入 · 由客户端审批' : '已接入 · 审批不变';
+                badge.textContent='已接入';badge.classList.remove('warning');
+                const details=el('details');details.append(el('summary','检查详情'),el('p',result.target,'path'),el('p',`已验证 ${result.verification.tools} 个工具，${result.verification.profiles} 个配置。${result.note}`));
+                output.replaceChildren(el('p','已接入，连接正常。','success-note'),el('p',`下一步：${clientReloadHint(client.client, client.label)}，然后${trialHint()}。`),details); await setupHistory();
                 clientGeneration++;
                 const generation=clientGeneration,current=await request('/setup/clients');
                 if(generation===clientGeneration){onClients(current.clients);clientsReady=true;}
@@ -411,7 +411,7 @@ export function initializeProduct({ call, request, el, button, run, status, getP
         card.append(output); root.append(card);
       }
       if(isActive()==='setup')await setupHistory();
-    } catch (error) { if(generation!==clientGeneration)return;root.replaceChildren(el('p', `暂时无法检测 Agent 配置。${error.message}`, 'muted')); throw error; }
+    } catch (error) { if(generation!==clientGeneration)return;root.replaceChildren(el('p', `检测失败。${error.message}`, 'muted')); throw error; }
   }
   $('#add-step').onclick = addStep; addStep(); editor.renderParameters();
   $('#task-tabs-refresh').onclick = event => void run(event.currentTarget, refreshTabs);
@@ -429,11 +429,11 @@ export function initializeProduct({ call, request, el, button, run, status, getP
     if (failure) throw failure;
   });
   $('#task-form').onsubmit = event => { event.preventDefault(); void run(event.currentTarget.querySelector('[type=submit]'), async () => {
-    const plan = collectPlan(); if (JSON.stringify(plan).includes('{{')) throw new Error('包含参数的任务请先保存为流程，再填入本次参数预览。');
+    const plan = collectPlan(); if (JSON.stringify(plan).includes('{{')) throw new Error('带参数的先存为流程，再填参数运行。');
     const payload={...currentTarget(),...plan},key=JSON.stringify(payload);if(pendingTask?.key!==key)pendingTask={key,id:randomId()};
-    await call('chrome_task_submit', { ...payload,submissionId:pendingTask.id });pendingTask=undefined; editor.markSubmitted(); status.textContent = '任务已加入队列，可在下方查看、暂停或取消。'; await refreshTasks();
+    await call('chrome_task_submit', { ...payload,submissionId:pendingTask.id });pendingTask=undefined; editor.markSubmitted(); status.textContent = '已加入队列。'; await refreshTasks();
   }); };
-  $('#save-workflow').onclick = event => void run(event.currentTarget, async () => { const editing = editor.editing; const flow = await call('chrome_workflow_save', { profileId: $('#task-profile').value, definition: editor.definition(), ...(editing ? { workflowId: editing.id, expectedRevision: editing.revision } : {}) }); editor.saved(flow); status.textContent = `流程版本 ${flow.version} 已保存。`; $('#workflow-view').value = 'active'; await refreshWorkflows(); });
+  $('#save-workflow').onclick = event => void run(event.currentTarget, async () => { const editing = editor.editing; const flow = await call('chrome_workflow_save', { profileId: $('#task-profile').value, definition: editor.definition(), ...(editing ? { workflowId: editing.id, expectedRevision: editing.revision } : {}) }); editor.saved(flow); status.textContent = `版本 ${flow.version} 已保存。`; $('#workflow-view').value = 'active'; await refreshWorkflows(); });
   $('#load-workflows').onclick = event => void run(event.currentTarget, refreshWorkflows);
   $('#workflow-view').onchange = () => void run($('#load-workflows'), async () => { workflowOffset = 0; await refreshWorkflows(); });
   $('#workflow-prev').onclick = () => { workflowOffset = Math.max(0, workflowOffset - 10); void refreshWorkflows().catch(error => { status.textContent = error.message; }); };

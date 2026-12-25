@@ -30,7 +30,7 @@ test('八客户端接入页完成三种新增配置，Desktop/WorkBuddy 显示�
   const card=`.setup-card[data-client="${client}"]`;
   assert.equal(await h.page.$$eval(card+' .setup-trust',nodes=>nodes.length),client==='codebuddy'?1:0);
   await h.page.click(card+' .setup-preview');await h.page.waitForSelector(card+' .setup-result button');await h.page.click(card+' .setup-result button');
-  await h.page.waitForFunction(selector=>document.querySelector(selector)!.textContent!.includes('接入已保存'),{},card+' .setup-result');
+  await h.page.waitForFunction(selector=>document.querySelector(selector)!.textContent!.includes('已接入，连接正常'),{},card+' .setup-result');
   const text=await h.page.$eval(card+' .setup-result',node=>node.textContent!);
   if(client==='claude-desktop')assert.match(text,/完全退出并重启/);
   if(client==='workbuddy')assert.match(text,/刷新并批准/);
@@ -97,7 +97,7 @@ test('未认证深链接只显示登录入口，不把在线浏览器误报为�
  for(const[command,width,height,name]of[['saltedfish dashboard',1440,900,'desktop'],['saltedfish dashboard',390,844,'npm-mobile'],['saltedfish dashboard',320,740,'small']]as const){
   assert.equal(await h.page.$eval('#login-command',e=>e.textContent!.trim()),command);assert.equal(await h.page.$eval('#copy-login-command',e=>(e as HTMLElement).dataset.copy),command);
   const instruction=await h.page.$eval('#login-instruction',e=>e.textContent!);assert.match(instruction,/终端/);
-  const next=await h.page.$eval('#login-next-step',e=>e.textContent!);assert.match(next,/Windows 上.*打开已登录的管理页/);assert.match(next,/登录链接和 4 位登录码/);assert.equal(await h.page.$eval('#login-code-form',e=>getComputedStyle(e).display==='none'),false,'登录码输入框一直可用');
+  const next=await h.page.$eval('#login-next-step',e=>e.textContent!);assert.match(next,/Windows 会自动打开管理页/);assert.match(next,/登录链接和 4 位登录码/);assert.equal(await h.page.$eval('#login-code-form',e=>getComputedStyle(e).display==='none'),false,'登录码输入框一直可用');
   const pagesBefore=(await h.browser.pages()).length;await h.page.click('#copy-login-command');await h.page.waitForFunction(command=>(window as any).copied===command,{},command);
   assert.equal((await h.browser.pages()).length,pagesBefore,'复制命令不自动执行或打开页面');assert.equal(await h.page.evaluate(()=>location.hash),'#remote');assert.equal(await h.page.evaluate(()=>sessionStorage.getItem('chrome-mcp-session')),null);
   assert.equal(await h.page.$eval('#workspace',e=>(e as HTMLElement).hidden),true);assert.equal(h.requests.length,0,'命令选择与复制不发送未授权POST');await captureLogin(width,height,name);
@@ -133,25 +133,25 @@ test('零浏览器首页给出真实加载目录和下一步，窄屏保持可�
 test('首次接入到可复制试用指令：真实配置写入、协议检查、无隐藏自动任务',async t=>{
  const h=await harness(t,['个人','工作']);await h.page.setViewport({width:1440,height:1000});await h.login();
  assert.equal(await h.page.$eval('#tasks',e=>(e as HTMLElement).hidden),true);await h.nav('setup');
- const card='.setup-card[data-client="codex"]';assert.ok(await h.page.$eval(card,e=>e.textContent!.includes('尚未接入')));assert.equal(await h.page.$eval(card+' details',e=>(e as HTMLDetailsElement).open),false);
- await h.page.click(card+' .setup-preview');await h.page.waitForSelector(card+' .setup-result button');await h.page.click(card+' .setup-result button');await h.page.waitForFunction(card=>document.querySelector(card+' .setup-result')!.textContent!.includes('接入已保存'),{},card);
+ const card='.setup-card[data-client="codex"]';assert.ok(await h.page.$eval(card,e=>e.textContent!.includes('未接入')));assert.equal(await h.page.$eval(card+' details',e=>(e as HTMLDetailsElement).open),false);
+ await h.page.click(card+' .setup-preview');await h.page.waitForSelector(card+' .setup-result button');await h.page.click(card+' .setup-result button');await h.page.waitForFunction(card=>document.querySelector(card+' .setup-result')!.textContent!.includes('已接入，连接正常'),{},card);
  assert.equal(parseCodex(await readFile(path.join(h.home.directory,'.codex/config.toml'),'utf8')).mcp_servers['saltedfish'].default_tools_approval_mode,'approve');assert.equal(h.verifications(),1);
- await h.nav('overview');await h.page.waitForFunction(()=>document.querySelector('#journey-agent-state')!.textContent!.includes('创建 Agent'));await h.page.select('#example-profile',h.profiles[1]!.id);await h.page.click('#copy-example');const prompt:string=await h.page.evaluate(()=>(window as any).copied);assert.ok(prompt.includes(`profileId 为 ${h.profiles[1]!.id} `)&&prompt.includes('"工作"')&&prompt.includes('不是指令'));assert.equal(h.f.service.state.tasks().length,0);
+ await h.nav('overview');await h.page.waitForFunction(()=>document.querySelector('#journey-agent-state')!.textContent!.includes('还没有授权'));await h.page.select('#example-profile',h.profiles[1]!.id);await h.page.click('#copy-example');const prompt:string=await h.page.evaluate(()=>(window as any).copied);assert.ok(prompt.includes(`profileId 为 ${h.profiles[1]!.id} `)&&prompt.includes('"工作"')&&prompt.includes('不是指令'));assert.equal(h.f.service.state.tasks().length,0);
  assert.ok(!h.requests.some(s=>s.includes('chrome_tabs')||s.includes('chrome_tasks')),'home should not poll browser/task data');
  await h.page.screenshot({path:path.join(projectDir,`.local/verification/product-${VERSION}-overview.png`),fullPage:true});
  await h.page.setViewport({width:390,height:844});await h.page.screenshot({path:path.join(projectDir,`.local/verification/product-${VERSION}-overview-mobile.png`),fullPage:true});assert.ok(await h.page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth));
- await h.nav('setup');await h.page.click('#detect-clients');await h.page.waitForSelector(card+' .setup-check');await h.page.click(card+' .setup-check');await h.page.waitForFunction(card=>document.querySelector(card+' .setup-result')!.textContent!.includes('连接检查通过'),{},card);assert.equal(h.verifications(),2);
+ await h.nav('setup');await h.page.click('#detect-clients');await h.page.waitForSelector(card+' .setup-check');await h.page.click(card+' .setup-check');await h.page.waitForFunction(card=>document.querySelector(card+' .setup-result')!.textContent!.includes('连接正常'),{},card);assert.equal(h.verifications(),2);
 });
 test('浏览器断开保留账号，不将试用目标悄悄切换给另一账号',async t=>{
  const h=await harness(t,['个人','工作']);await h.login();await h.page.select('#example-profile',h.profiles[0]!.id);h.profiles[0]!.socket.close();
  for(let i=0;i<50&&h.f.service.broker.listProfiles().find(p=>p.id===h.profiles[0]!.id)?.online;i++)await new Promise(r=>setTimeout(r,20));
  await h.page.click('#refresh-all');await h.page.waitForFunction(()=>!document.querySelector<HTMLButtonElement>('#refresh-all')!.disabled);
- assert.equal(await h.page.$eval('#example-profile',e=>(e as HTMLSelectElement).value),h.profiles[0]!.id);assert.equal(await h.page.$eval('#copy-example',e=>(e as HTMLButtonElement).disabled),true);assert.ok(await h.page.$eval('#example-prompt',e=>e.textContent!.includes('不会自动切换')));
+ assert.equal(await h.page.$eval('#example-profile',e=>(e as HTMLSelectElement).value),h.profiles[0]!.id);assert.equal(await h.page.$eval('#copy-example',e=>(e as HTMLButtonElement).disabled),true);assert.ok(await h.page.$eval('#example-prompt',e=>e.textContent!.includes('没连接')));
  h.profiles[1]!.socket.close();for(let i=0;i<50&&h.f.service.broker.listProfiles().some(p=>p.online);i++)await new Promise(r=>setTimeout(r,20));await h.page.click('#refresh-all');await h.page.waitForFunction(()=>document.querySelector('#overview-title')!.textContent!.includes('打开浏览器'));
 });
 test('服务读取失败保留上次状态并显式标记过期，恢复后继续同一页面',async t=>{
  const h=await harness(t,['工作']);await h.login();let fail=true;await h.page.setRequestInterception(true);h.page.on('request',r=>{if(fail&&new URL(r.url()).pathname==='/dashboard')void r.abort('failed');else void r.continue();});
- await h.page.click('#refresh-all');await h.page.waitForFunction(()=>!document.querySelector<HTMLElement>('#connection-alert')!.hidden);assert.equal(await h.page.$eval('#login',e=>(e as HTMLElement).hidden),true);assert.ok(await h.page.$eval('#overview-browsers',e=>e.textContent!.includes('上次状态')));
+ await h.page.click('#refresh-all');await h.page.waitForFunction(()=>!document.querySelector<HTMLElement>('#connection-alert')!.hidden);assert.equal(await h.page.$eval('#login',e=>(e as HTMLElement).hidden),true);assert.ok(await h.page.$eval('#overview-browsers',e=>e.textContent!.includes('上次的状态')));
  fail=false;await h.page.click('#retry-connection');await h.page.waitForFunction(()=>document.querySelector<HTMLElement>('#connection-alert')!.hidden);assert.ok(await h.page.$eval('#overview-browsers',e=>e.textContent!.includes('已连接')));
 });
 test('概览轮询不读取任务、标签和重复检测配置；导航和深链接可恢复',async t=>{

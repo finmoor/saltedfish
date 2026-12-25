@@ -34,16 +34,16 @@ test('扩展只看谁在用，授权和接入留给管理页',async t=>{
  assert.equal(m.has('#add-agent'),false);assert.equal(m.has('#agent-list'),false);
  m.setHandler(()=>({status:200,body:{profileId:id,agents:[record(11,'本机 Codex',{connectionState:'connected',connectionEvidence:'heartbeat',sessionCount:1}),record(12,'配置过的Claude')]}}));
  await m.tick();const text=m.$('#group-list').textContent;
- assert.match(text,/现在没有 Agent 在用这个浏览器/);assert.doesNotMatch(text,/本机 Codex|配置过的Claude/);assert.deepEqual(m.titles,[]);
+ assert.match(text,/没有 Agent 在用/);assert.doesNotMatch(text,/本机 Codex|配置过的Claude/);assert.deepEqual(m.titles,[]);
  assert.ok(m.requests.every(r=>r.profileId===id&&r.instanceId===m.state.instanceId&&!JSON.stringify(r).includes('aaaa')));
- m.setHandler(()=>({status:200,body:{profileId:id,agents:[]}}));await m.tick();assert.match(m.$('#group-list').textContent,/还没有 Agent 获准使用这个浏览器，到管理页授权/);
+ m.setHandler(()=>({status:200,body:{profileId:id,agents:[]}}));await m.tick();assert.match(m.$('#group-list').textContent,/还没有授权的 Agent，到管理页添加/);
 });
 
 test('读页面不开组的Agent也算在用，不能说没人在用',async t=>{
  const m=await mount(t),id=m.state.settings.profileId;
  m.setHandler(()=>({status:200,body:{profileId:id,agents:[record(11,'读页面的Codex',{connectionState:'connected',working:true}),record(12,'开了组的Claude',{connectionState:'connected',working:true})],groups:[group('开了组的Claude',id,{agentId:uuid(12)})]}}));
  await m.tick();const text=m.$('#group-list').textContent;
- assert.match(text,/读页面的Codex 正在用这个浏览器，没有开标签组/);assert.doesNotMatch(text,/开了组的Claude 正在用/);assert.doesNotMatch(text,/现在没有 Agent/);
+ assert.match(text,/读页面的Codex 在用，没开标签组/);assert.doesNotMatch(text,/开了组的Claude 在用/);assert.doesNotMatch(text,/没有 Agent 在用/);
 });
 
 test('打开管理页经当前服务通信复用当前配置管理页，只带一次码',async t=>{

@@ -8,7 +8,7 @@ import { readOnlyBroken, staleCodeHint } from '../ui/extension-version.js';
 // 服务端按握手里的 version（manifest）和 codeVersion（编译进后台的版本）认出来，告诉 Agent 和管理页去重新加载，不叫人去更新。
 
 test('staleCodeHint：manifest 比代码新才算；没带 codeVersion 的当 0.3.20 及更早；不是纯数字的版本号不判断', () => {
-  assert.match(staleCodeHint({ version: '0.3.22', codeVersion: '0.3.21' }), /扩展文件已是 0\.3\.22，后台还在跑 0\.3\.21 的代码。到 chrome:\/\/extensions 找到 SaltedFish 点重新加载/);
+  assert.match(staleCodeHint({ version: '0.3.22', codeVersion: '0.3.21' }), /扩展文件已是 0\.3\.22，后台还在跑 0\.3\.21 的代码。到 chrome:\/\/extensions 重新加载 SaltedFish/);
   assert.match(staleCodeHint({ version: '0.3.21' }), /扩展文件已是 0\.3\.21，后台还在跑旧代码/);
   for (const profile of [{ version: '0.3.21', codeVersion: '0.3.21' }, { version: '0.3.20' }, { version: '0.3.18' }, { version: '0.0.1', codeVersion: '0.3.21' }, { version: 'test' }, { version: '0.3.0-beta.13' }, { version: '0.3.22', codeVersion: '0.3.22-dev' }, {}])
     assert.equal(staleCodeHint(profile), '', JSON.stringify(profile));
@@ -30,7 +30,7 @@ test('chrome_profiles 给代码没换上的浏览器带 extensionReload；新功
   assert.match((listed.data as { note: string }).note, /extensionReload/);
   const refused = await f.service.invoke('chrome_screenshot', { profileId: stale.id, tabId: 7, scale: 0.5 }, 'admin');
   assert.equal(refused.error?.code, 'EXTENSION_UPDATE_REQUIRED');
-  assert.match(refused.error!.message, /点重新加载.*未执行页面动作/);
+  assert.match(refused.error!.message, /重新加载 SaltedFish.*未执行页面动作/);
 });
 
 // Chrome 159 收紧了副作用检查，0.3.38 及更早的扩展做只读执行，1+1 都会被拦。
@@ -48,9 +48,9 @@ test('Chrome 159 配 0.3.38 及更早的扩展：用到只读执行时直接请�
   const readOnly = { tabId: 7, expression: '1+1', readOnly: true };
   for (const [name, args] of [['chrome_evaluate', readOnly], ['chrome_wait', readOnly], ['chrome_batch', { tabId: 7, steps: [{ operation: 'page.evaluate', args: { expression: '1+1', readOnly: true } }] }], ['chrome_job_status', { tabId: 7, jobId: '11111111-1111-4111-8111-111111111111' }]] as const) {
     const refused = await f.service.invoke(name, { profileId: old.id, ...args }, 'admin');
-    assert.equal(refused.error?.code, 'EXTENSION_UPDATE_REQUIRED', `${name} ${JSON.stringify(refused)}`); assert.equal(refused.error?.outcome, 'not_dispatched'); assert.match(refused.error!.message, /扩展需要更新。点这个 Chrome 工具栏上的 SaltedFish 图标/);
+    assert.equal(refused.error?.code, 'EXTENSION_UPDATE_REQUIRED', `${name} ${JSON.stringify(refused)}`); assert.equal(refused.error?.outcome, 'not_dispatched'); assert.match(refused.error!.message, /扩展需要更新。点这个 Chrome 工具栏上的 SaltedFish/);
   }
-  for (const [name, args] of [['chrome_evaluate', readOnly], ['chrome_job_status', { tabId: 7, jobId: '11111111-1111-4111-8111-111111111111' }]] as const) assert.match((await f.service.invoke(name, { profileId: stuck.id, ...args }, 'admin')).error!.message, /后台还在跑 0\.3\.38 的代码。到 chrome:\/\/extensions 找到 SaltedFish 点重新加载/, name);
+  for (const [name, args] of [['chrome_evaluate', readOnly], ['chrome_job_status', { tabId: 7, jobId: '11111111-1111-4111-8111-111111111111' }]] as const) assert.match((await f.service.invoke(name, { profileId: stuck.id, ...args }, 'admin')).error!.message, /后台还在跑 0\.3\.38 的代码。到 chrome:\/\/extensions 重新加载 SaltedFish/, name);
   assert.deepEqual(seen.filter(operation => operation.startsWith('page.')), []);
   assert.equal((await f.service.invoke('chrome_evaluate', { profileId: old.id, tabId: 7, expression: '1+1' }, 'admin')).ok, true, '不带 readOnly 的照常');
   assert.equal((await f.service.invoke('chrome_evaluate', { profileId: updated.id, ...readOnly }, 'admin')).ok, true);

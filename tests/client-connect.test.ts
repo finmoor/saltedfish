@@ -49,7 +49,7 @@ test('pi 和 agy 也能用 --clients 指定，pi 默认不确认，不算进信�
   const { setup, previews } = fakeSetup();
   await connectClients(setup, ['--clients', 'pi,agy', '--trust-browser']);
   assert.deepEqual(previews.map(item => [item.client, item.selection.trust]), [['pi', 'service'], ['agy', 'service']]);
-  const summary = connectSummary([{ client: 'pi', trust: 'preserve', highlights: ['pi 默认不逐次确认工具调用，接入后就能用已登录的身份操作网站。'] }, { client: 'agy', trust: 'service' }]);
+  const summary = connectSummary([{ client: 'pi', trust: 'preserve', highlights: ['pi 默认不逐次确认，接入后就能用你已登录的身份操作网站。'] }, { client: 'agy', trust: 'service' }]);
   assert.match(summary, /^将接入 pi、agy，/); assert.match(summary, /信任后 agy 调用浏览器工具不再逐次确认/); assert.match(summary, /pi 默认不逐次确认/);
 });
 
@@ -60,8 +60,8 @@ test('终端里只说接入谁和信任的含义，特别情况单独列出', ()
   assert.ok(summary.split('\n').length <= 4);
   assert.doesNotMatch(connectSummary([{ client: 'claude', trust: 'preserve' }]), /信任/);
   // Desktop 先退出再写的提醒来自预览说明（highlights），摘要只转述，不再自己另加一行。
-  const desktop = connectSummary([{ client: 'claude-desktop', trust: 'service', highlights: ['Claude Desktop 开着的话，先完全退出（托盘里也退出）再接入，写完再打开。'] }]);
-  assert.equal(desktop.match(/Claude Desktop 开着的话/g)?.length, 1);
+  const desktop = connectSummary([{ client: 'claude-desktop', trust: 'service', highlights: ['先完全退出 Claude Desktop（托盘里也退出）再接入。'] }]);
+  assert.equal(desktop.match(/先完全退出 Claude Desktop/g)?.length, 1);
   assert.match(connectSummary([{ client: 'codex', trust: 'prompt' }]), /Codex 恢复逐次确认/);
   assert.match(connectSummary([{ client: 'codex', trust: 'service', unchanged: true }, { client: 'claude', trust: 'preserve' }]), /^将接入 Claude Code，/);
 });
@@ -70,7 +70,7 @@ test('终端里的结果只报接入了谁、工具数和是否要重连', () =>
   assert.equal(connectResult([{ client: 'codex', verification: { tools: 59 } }, { client: 'claude', unchanged: true, verification: { tools: 59 } }]), '已接入：Codex（59 个工具）。已打开的会话要重连才生效。\n已是最新：Claude Code。');
   assert.equal(connectResult([]), '');
   assert.match(connectResult([{ client: 'codex' }], true), /^已接入：Codex，保留逐次确认。/);
-  assert.match(connectResult([{ client: 'claude-desktop' }]), /现在可以打开 Claude Desktop/);
+  assert.match(connectResult([{ client: 'claude-desktop' }]), /现在打开 Claude Desktop/);
   assert.doesNotMatch(connectResult([{ client: 'claude-desktop', unchanged: true }]), /打开 Claude Desktop/, '没改动就不叫人重开 Desktop');
 });
 

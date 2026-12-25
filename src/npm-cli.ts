@@ -164,14 +164,14 @@ async function main(){
     if(network.note)console.error(network.note);
     if(network.serviceUrl)console.log(`服务地址：${network.serviceUrl}（内网 HTTP，未加密，只在可信内网使用）`);
     // 监听内网时 Chrome 多半在别的电脑上，上面那个目录对它没用。
-    if(network.serviceUrl&&terminal)console.log('Chrome 在别的电脑上时不用这个目录：在管理页“浏览器”里下载扩展 ZIP，或者从 GitHub Releases 下载，解压后加载。');
+    if(network.serviceUrl&&terminal)console.log('Chrome 在别的电脑上：到管理页“浏览器”里下载扩展 ZIP，解压后加载。');
     const connecting=!noStart&&!noConnect&&connectWanted(args);
     if(connecting)await runCore(home,'local',['connect',...args]);else noArgs(args);
     const boot=noStart?undefined:await autostartState(home);
     if(boot==='off'&&(autostart||terminal&&await askAutostart())){const warning=await enableAutostart(home);if(warning)console.error(warning);}
     if(boot==='other'&&autostart)console.error('没有开启开机自动启动：这项设置属于这台电脑上的另一个 SaltedFish 安装。');
     // connect 的结果（接入、取消、没检测到）它自己打印过了，这里只给接下来要做的，不重复说接入。
-    if(!connecting||terminal)console.log(`${terminal?'\n':''}${connecting?'下一步：运行 saltedfish dashboard，在管理页配对浏览器。上面接入了的 Agent 新开会话就能用；没接入或取消了的，之后运行 saltedfish connect。':'下一步：运行 saltedfish dashboard，在管理页配对浏览器；要接入这台电脑上的 Agent，运行 saltedfish connect，或在管理页“Agent 连接”里生成配置。'}`);return;
+    if(!connecting||terminal)console.log(`${terminal?'\n':''}${connecting?'下一步：运行 saltedfish dashboard 配对浏览器。接入了的 Agent 新开会话就能用；没接入的，运行 saltedfish connect。':'下一步：运行 saltedfish dashboard 配对浏览器，运行 saltedfish connect 接入这台电脑上的 Agent。'}`);return;
   }
   if(command==='init'&&role==='gateway'){
     const noStart=flag(args,'--no-start');

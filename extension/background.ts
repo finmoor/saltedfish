@@ -143,7 +143,7 @@ async function pauseFromBrowser(reason: PauseReason) {
   for (const link of [...links.values()]) dropLink(link);
   if (retry) clearTimeout(retry);
   await releaseBrowser();
-  idle = { state: 'paused', message: config.resumeAt ? '在 Chrome 提示条里取消了调试，1 分钟后自动恢复连接。' : '此配置已暂停，调试连接已释放。点击继续连接后才能重新接管。' };
+  idle = { state: 'paused', message: config.resumeAt ? '调试被取消，1 分钟后自动恢复。' : '已暂停' };
   if (config.resumeAt) retry = setTimeout(() => void connect(), AUTO_RESUME_MS + 1000);
   await chrome.action.setBadgeText({ text: 'OFF' });
 }
@@ -185,8 +185,8 @@ async function connect(): Promise<void> {
   let config = await settings();
   // 自动恢复的时间到了就打开连接；Service Worker 睡着时由每 30 秒的 alarm 叫醒这里。
   if (!config.enabled && config.resumeAt && Date.now() >= config.resumeAt) config = await changeSettings(next => { next.enabled = true; delete next.resumeAt; delete next.pausedReason; });
-  if (!config.enabled) { idle = { state: 'paused', message: config.resumeAt ? '在 Chrome 提示条里取消了调试，稍后自动恢复连接。' : '已暂停连接' }; return; }
-  if (!config.token) { idle = { state: 'unpaired', message: '请填写服务管理页生成的浏览器配对码。' }; return; }
+  if (!config.enabled) { idle = { state: 'paused', message: config.resumeAt ? '调试被取消，稍后自动恢复。' : '已暂停' }; return; }
+  if (!config.token) { idle = { state: 'unpaired', message: '请粘贴配对码。' }; return; }
   idle = undefined; syncLinks(config);
   await Promise.all([...links.values()].map(link => link.connect()));
 }
@@ -216,7 +216,7 @@ async function groupReply(link: ServiceLink, operation: string, args: JsonObject
 
 async function handle(link: ServiceLink, command: WireCommand, call: LinkCall) {
   const epoch = beginCommand(link.address);
-  const changed = () => new BrowserError('CANCELLED', '连接已变化，未修改新连接的设置。', NOT_DISPATCHED);
+  const changed = () => new BrowserError('CANCELLED', '连接已变化，没有修改。', NOT_DISPATCHED);
   if (command.operation === 'profile.pause') {
     await changeSettings(config => { if (!call.live()) throw changed(); config.enabled = false; });
     call.reply({ type: 'result', id: command.id, result: { paused: true, resume: '请在此配置的扩展里点击继续连接。' } });
@@ -274,8 +274,8 @@ async function leaveService(service: string) {
 async function summaryOf(config: Settings, link: ServiceLink) {
   const url=new URL(link.address+'/extension/agents');url.searchParams.set('profileId',config.profileId);url.searchParams.set('instanceId',instanceId);if(link.credentials.pairingId)url.searchParams.set('pairingId',link.credentials.pairingId);
   const response=await fetch(url,{headers:{authorization:'Bearer '+link.credentials.token},redirect:'error',cache:'no-store',signal:AbortSignal.timeout(5000)});
-  if(!response.ok)throw new Error(response.status===404?'服务尚不支持Agent摘要，请更新服务。':response.status===401||response.status===403?'浏览器配对已失效或无权读取此摘要。':'暂时无法读取Agent连接。');
-  if((await settings()).profileId!==config.profileId||links.get(link.address)!==link)throw new Error('连接已变化，请稍后重试。');return await response.json() as JsonObject;
+  if(!response.ok)throw new Error(response.status===404?'服务版本太旧，请升级。':response.status===401||response.status===403?'配对已失效，请重新配对。':'暂时读不到 Agent。');
+  if((await settings()).profileId!==config.profileId||links.get(link.address)!==link)throw new Error('连接已变化，请重试。');return await response.json() as JsonObject;
 }
 
 chrome.runtime.onMessage.addListener((message: JsonObject, sender, respond) => {
@@ -288,12 +288,12 @@ chrome.runtime.onMessage.addListener((message: JsonObject, sender, respond) => {
       return { settings: { ...config,serviceUrl:address(config), token: undefined,managerToken:undefined,others:undefined },serviceKnown:!!config.serviceUrl,status:statusOf(config),service:{...service,...(release?{extensionRelease:{version:release.version,versionName:release.versionName}}:{})},services, instanceId, activities: [...activities.values()] };
     }
     if(message.type==='service.summary'){
-      const config=await settings(),online=[...links.values()].filter(link=>link.ready);if(!online.length)throw new Error('浏览器尚未连接服务。');
+      const config=await settings(),online=[...links.values()].filter(link=>link.ready);if(!online.length)throw new Error('还没连上服务。');
       const replies=await Promise.all(online.map(link=>summaryOf(config,link).then(data=>({link,data,error:undefined}),(error:unknown)=>({link,data:undefined,error}))));
       const main=replies.find(reply=>reply.link.address===address(config))??replies[0]!;
       if(connections(config).length===1){if(main.error)throw main.error;return main.data;}
       // 几个服务的合在一起，每一项写明是哪台；一台读不到不影响别的。
-      const good=replies.filter(reply=>reply.data?.profileId===config.profileId);if(!good.length)throw main.error??new Error('暂时无法读取Agent连接。');
+      const good=replies.filter(reply=>reply.data?.profileId===config.profileId);if(!good.length)throw main.error??new Error('暂时读不到 Agent。');
       const merged=(key:'agents'|'groups')=>good.flatMap(({link,data})=>(Array.isArray(data![key])?data![key] as JsonObject[]:[]).map(item=>({...item,service:serviceName(config,link.address)})));
       return{...(main.data??good[0]!.data),agents:merged('agents'),groups:merged('groups'),versions:Object.fromEntries(good.map(({link,data})=>[link.address,data!.version])),unread:replies.filter(reply=>!good.includes(reply as typeof good[number])).map(reply=>serviceName(config,reply.link.address))};
     }
@@ -302,9 +302,9 @@ chrome.runtime.onMessage.addListener((message: JsonObject, sender, respond) => {
       const config=await settings(),link=newestRelease()?.link??[...links.values()].find(item=>item.ready);if(!link)throw new Error('连上服务后才能更新。');if(activities.size||hasActiveOperations())throw new Error('Agent 正在操作，结束后再更新。');
       const nonce=newNonce(),base=link.address,url=new URL(base+'/extension/update');url.searchParams.set('profileId',config.profileId);url.searchParams.set('instanceId',instanceId);url.searchParams.set('nonce',nonce);if(link.credentials.pairingId)url.searchParams.set('pairingId',link.credentials.pairingId);
       const response=await fetch(url,{headers:{authorization:'Bearer '+link.credentials.token},redirect:'error',cache:'no-store',signal:AbortSignal.timeout(10000)});
-      if(!response.ok)throw new Error(response.status===404?'这个服务还不支持一键更新，请先升级服务。':'暂时拿不到更新信息，请稍后重试。');
+      if(!response.ok)throw new Error(response.status===404?'服务版本太旧，请先升级。':'拿不到更新信息，请重试。');
       const offer=await response.json() as {version?:unknown;versionName?:unknown;sha256?:unknown;proof?:unknown};
-      if(typeof offer.version!=='string'||typeof offer.sha256!=='string'||typeof offer.proof!=='string'||!sameProof(offer.proof,await extensionUpdateProof(link.credentials.token,config.profileId,nonce,offer.version,offer.sha256)))throw new Error('更新信息校验失败，已停止，文件没有改动。');
+      if(typeof offer.version!=='string'||typeof offer.sha256!=='string'||typeof offer.proof!=='string'||!sameProof(offer.proof,await extensionUpdateProof(link.credentials.token,config.profileId,nonce,offer.version,offer.sha256)))throw new Error('校验失败，文件没动。');
       return{version:offer.version,versionName:String(offer.versionName||offer.version),sha256:offer.sha256,serviceUrl:base};
     }
     if(message.type==='group.show')return await showGroup(Number(message.groupId));
@@ -324,7 +324,7 @@ chrome.runtime.onMessage.addListener((message: JsonObject, sender, respond) => {
       const chosen=connections(config).find(item=>item.serviceUrl===(message.serviceUrl??address(config)));if(!chosen)throw new Error('没有连着这个服务。');const base=chosen.serviceUrl;
       if(chosen.pairingId&&chosen.managerToken&&links.get(base)?.service.canManage){
         const response=await fetch(base+'/extension/session-code',{method:'POST',headers:{authorization:'Bearer '+chosen.managerToken,'content-type':'application/json'},body:JSON.stringify({pairingId:chosen.pairingId,profileId:config.profileId,instanceId,target}),redirect:'error',signal:AbortSignal.timeout(5000)});
-        if(!response.ok)throw new Error('管理授权不可用，请在服务管理页重新授权或登录。');const data=await response.json();const latest=await settings();if(latest.profileId!==config.profileId||!connections(latest).some(item=>item.serviceUrl===base&&item.pairingId===chosen.pairingId))throw new Error('连接已变化，请重新打开管理页。');return{ok:true,url:data.url,authenticated:true};
+        if(!response.ok)throw new Error('管理权限不可用，请重新登录。');const data=await response.json();const latest=await settings();if(latest.profileId!==config.profileId||!connections(latest).some(item=>item.serviceUrl===base&&item.pairingId===chosen.pairingId))throw new Error('连接已变化，请重新打开。');return{ok:true,url:data.url,authenticated:true};
       }
       if(!chosen.pairingId&&base===`http://127.0.0.1:${config.port}`&&typeof chrome.runtime.sendNativeMessage==='function'){
         try{const result=await chrome.runtime.sendNativeMessage(`com.saltedfish.settings.p${config.port}`,{action:'open-settings',target});if(result?.ok)return{...result,authenticated:true};}catch{/* 本机助手可选，未安装时正常打开当前服务登录页。 */}
@@ -351,16 +351,16 @@ chrome.runtime.onMessage.addListener((message: JsonObject, sender, respond) => {
     }
     // 再连一个服务：别的电脑上的 Agent 也能用这个浏览器。原来的连接不断。
     if (message.type === 'service.add') {
-      if (typeof message.connectionCode !== 'string') throw new Error('浏览器配对码格式无效。');
+      if (typeof message.connectionCode !== 'string') throw new Error('配对码格式不对。');
       const added = parseBrowserConnection(message.connectionCode.trim());
       await changeSettings(next => {
         if (!next.token) throw new Error('先连上第一个服务，再加别的。');
-        if (added.profileId && added.profileId !== next.profileId) throw new Error('此配对属于另一浏览器，当前浏览器身份没有改变。');
+        if (added.profileId && added.profileId !== next.profileId) throw new Error('这个配对码是给另一个浏览器的。');
         const fresh = { serviceUrl: added.serviceUrl, pairingId: added.pairingId, token: added.token, ...(added.managerToken ? { managerToken: added.managerToken } : {}) };
         // 已经连着的服务再粘一次配对码，是换新配对，不是多一条。
         if (added.serviceUrl === address(next)) { delete next.managerToken; Object.assign(next, fresh); }
         else if (next.others?.some(item => item.serviceUrl === added.serviceUrl)) next.others = next.others.map(item => item.serviceUrl === added.serviceUrl ? { ...fresh, ...(item.machine ? { machine: item.machine } : {}) } : item);
-        else { if (connections(next).length >= MAX_SERVICES) throw new Error(`最多同时连 ${MAX_SERVICES} 个服务，先断开不用的。`); next.others = [...next.others ?? [], fresh]; }
+        else { if (connections(next).length >= MAX_SERVICES) throw new Error(`最多连 ${MAX_SERVICES} 个，先断开不用的。`); next.others = [...next.others ?? [], fresh]; }
         if (added.label && next.label === defaultLabel(next.profileId)) next.label = added.label;
       });
       await connect(); return { saved: true, serviceUrl: added.serviceUrl };
@@ -371,7 +371,7 @@ chrome.runtime.onMessage.addListener((message: JsonObject, sender, respond) => {
       const config = await changeSettings(next => {
         const all = connections(next);
         if (!all.some(item => item.serviceUrl === target)) throw new Error('没有连着这个服务。');
-        if (all.length === 1) throw new Error('只连着这一个服务，不能断开；要换服务，在“连接设置”里粘贴新的配对码。');
+        if (all.length === 1) throw new Error('只剩这一个服务，不能断开。要换就到“连接设置”。');
         next.protectedServices = [...new Set([...(next.protectedServices || []), target])].slice(-32);
         if (address(next) === target) { const [first, ...rest] = next.others!; delete next.managerToken; delete next.machine; Object.assign(next, first); next.others = rest; }
         else next.others = next.others!.filter(item => item.serviceUrl !== target);
@@ -383,17 +383,17 @@ chrome.runtime.onMessage.addListener((message: JsonObject, sender, respond) => {
     if (message.type === 'settings.save') {
       // 配对密钥是握手 HMAC 的 key，必须与本机服务生成的字符串完全一致：64 位小写十六进制（弹窗已在提交前规范化）。
       // 后台自己把关，不依赖弹窗：带了 token 字段就必须合格，否则整条保存都不执行并明确报错，既不静默丢弃也不写入无效密钥。
-      if (message.token !== undefined && !(typeof message.token === 'string' && PAIRING_KEY.test(message.token))) return { error: '配对密钥应是 64 位十六进制字符（0-9、a-f，须为小写）；这次没有保存任何设置。' };
+      if (message.token !== undefined && !(typeof message.token === 'string' && PAIRING_KEY.test(message.token))) return { error: '配对密钥格式不对，没有保存。' };
       // 多个设置页同时提交时串行更新，旧身份确认不能覆盖已完成的重建。
       const update = settingsUpdates.then(async () => {
         const previous = await settings(), config = { ...previous }, before = address(config);
         if(message.connectionCode!==undefined){
-          if(typeof message.connectionCode!=='string')throw new Error('浏览器配对码格式无效。');
-          if(activities.size||hasActiveOperations())throw new Error('浏览器仍有操作进行中，请结束操作后更换服务。');
+          if(typeof message.connectionCode!=='string')throw new Error('配对码格式不对。');
+          if(activities.size||hasActiveOperations())throw new Error('Agent 正在操作，结束后再换。');
           const connection=parseBrowserConnection(message.connectionCode.trim());
           // 扩展重装后身份是新生成的，管理页的“重新连接”把原身份放在配对码里，没配对的扩展接过去。已配对的扩展不能被一个码换掉身份。
-          if(config.token&&connection.profileId&&connection.profileId!==config.profileId)throw new Error('此配对属于另一浏览器，当前浏览器身份没有改变。');
-          if(typeof message.serviceUrl==='string'&&message.serviceUrl.trim()&&serviceAddress(message.serviceUrl.trim())!==connection.serviceUrl)throw new Error('服务地址与配对码不一致，请核对目标服务。');
+          if(config.token&&connection.profileId&&connection.profileId!==config.profileId)throw new Error('这个配对码是给另一个浏览器的。');
+          if(typeof message.serviceUrl==='string'&&message.serviceUrl.trim()&&serviceAddress(message.serviceUrl.trim())!==connection.serviceUrl)throw new Error('地址和配对码不一致。');
           config.protectedServices=[...new Set([...(config.protectedServices||[]),address(config)])].slice(-32);
           config.serviceUrl=connection.serviceUrl;config.pairingId=connection.pairingId;config.token=connection.token;config.managerToken=connection.managerToken;delete config.machine;
           // 换成的这个服务原来是另外连着的，就不留两条。
@@ -403,14 +403,14 @@ chrome.runtime.onMessage.addListener((message: JsonObject, sender, respond) => {
           if(connection.profileId)config.profileId=connection.profileId;
         }else if(typeof message.serviceUrl==='string'&&serviceAddress(message.serviceUrl.trim())!==address(config)){
           // 没配对时地址只是记下来，下次打开不用重填；配对之后换服务必须带新配对码。
-          if(config.token)throw new Error('更换服务需要填写该服务生成的浏览器配对码。');
+          if(config.token)throw new Error('换服务要填它的配对码。');
           config.serviceUrl=serviceAddress(message.serviceUrl.trim());
         }
         if (message.resetIdentity === true) {
-          if (message.expectedProfileId !== config.profileId) throw new Error('配置身份已变化或尚未确认，请重新打开重建确认。');
-          if (activities.size || hasActiveOperations()) throw new Error('此浏览器仍有操作进行中，请等待完成或暂停后再重建身份。');
+          if (message.expectedProfileId !== config.profileId) throw new Error('身份已变化，请重新打开再试。');
+          if (activities.size || hasActiveOperations()) throw new Error('Agent 正在操作，结束或暂停后再重建。');
         }
-        if(config.pairingId&&(message.port!==undefined||message.token!==undefined))throw new Error('此浏览器已使用独立配对，请用服务地址和配对码修改连接。');
+        if(config.pairingId&&(message.port!==undefined||message.token!==undefined))throw new Error('请用配对码修改连接。');
         if (typeof message.label === 'string' && message.label.trim()) config.label = message.label.trim().slice(0, 100);
         if (typeof message.port === 'number' && Number.isInteger(message.port) && message.port >= 1024 && message.port <= 65535) { config.port = message.port; setAdminOrigins(adminOrigins(config.port)); }
         if (typeof message.token === 'string') config.token = message.token;

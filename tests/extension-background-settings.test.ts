@@ -71,7 +71,7 @@ test('settings.save：配对密钥必须是 64 位小写十六进制，否则整
   ];
   for (const [what, bad] of invalid) {
     const reply = await send({ type: 'settings.save', label: '不应保存的新名称', port: 18123, enabled: false, token: bad });
-    assert.match(String(reply.error), /64 位十六进制/, what);
+    assert.match(String(reply.error), /配对密钥格式不对，没有保存/, what);
     assert.equal(reply.saved, undefined, `${what}：不能报告已保存`);
     assert.deepEqual(store.settings, original, `${what}：同一条消息里的名称、端口、开关和密钥都不应保存`);
     assert.equal(sockets.length, 1, `${what}：被拒绝的保存不应触发重连`);

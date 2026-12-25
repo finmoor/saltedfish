@@ -40,8 +40,8 @@ export function statusText(report: StatusReport, options: { address?: string; do
   const problems = [...report.hints];
   if (options.doctor && local) {
     if (local.state === 'running') {
-      if (!local.resources?.profiles) problems.push('没有浏览器连着：打开装了 SaltedFish 扩展的 Chrome；暂停着的在扩展里点“继续连接”；还没配对的，运行 saltedfish dashboard，在“浏览器”里配对。');
-      if (!local.resources?.agentSessions) problems.push('现在没有 Agent 连着：在 Agent 里新开会话（开着的要重连 MCP）；还没接入的运行 saltedfish connect。');
+      if (!local.resources?.profiles) problems.push('没有浏览器连着：打开装了扩展的 Chrome；暂停的，到扩展里点“继续连接”；没配对的，运行 saltedfish dashboard。');
+      if (!local.resources?.agentSessions) problems.push('没有 Agent 连着：在 Agent 里新开会话或重连 MCP；没接入的，运行 saltedfish connect。');
     } else if (local.state !== 'stopped' || !local.stoppedExplicitly) problems.push('服务没在运行：运行 saltedfish start；起不来就看 saltedfish logs。');
   }
   if (problems.length) lines.push('', options.doctor ? '要处理的：' : '提示：', ...problems.map(problem => `· ${problem}`));
@@ -60,6 +60,6 @@ export function controlText(command: 'start' | 'stop' | 'restart', service: Serv
 /** desktop register / unregister 的结果。 */
 export function desktopText(operation: 'register' | 'unregister', result: { supported?: boolean; registered?: boolean; removed?: boolean; nativeSettings?: { supported?: boolean; registered?: boolean; removed?: boolean } }, extensionDirs = 0) {
   if (!result.supported) return '这台电脑不支持桌面设置入口（只有 Windows 有），没有改动。';
-  if (operation === 'register') return `已登记：从这台电脑的扩展点“打开管理页”，可以直接进入已登录的管理页${extensionDirs ? `（包括你指定的 ${extensionDirs} 个扩展目录）` : ''}。`;
-  return result.removed || result.nativeSettings?.removed ? '已移除桌面设置入口。之后从扩展点“打开管理页”会先进登录页。' : '这台电脑上没有登记过桌面设置入口，不用移除。';
+  if (operation === 'register') return `已登记：从这台电脑的扩展打开管理页，不用登录${extensionDirs ? `（包括你指定的 ${extensionDirs} 个扩展目录）` : ''}。`;
+  return result.removed || result.nativeSettings?.removed ? '已移除桌面设置入口，从扩展打开管理页要先登录。' : '这台电脑上没有登记过桌面设置入口，不用移除。';
 }

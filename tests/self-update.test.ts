@@ -91,7 +91,7 @@ test('写入：manifest 写失败时同样回到旧版本',async()=>{
 test('写入：恢复也失败时说清哪些文件要手动处理',async()=>{
  const folder=installed();folder.failOn='options.html';let attempts=0;const original=folder.getFileHandle.bind(folder);
  folder.getFileHandle=async(name:string,options?:{create?:boolean})=>{if(options?.create&&name==='background.js'&&++attempts>1)throw new Error('拒绝访问');return original(name,options);};
- await assert.rejects(applyPackage(asFolder(folder),readPackage(release())),error=>{assert.ok(error instanceof UpdateError);assert.match(error.message,/background\.js 没能恢复/);assert.match(error.message,/下载新的扩展包/);return true;});
+ await assert.rejects(applyPackage(asFolder(folder),readPackage(release())),error=>{assert.ok(error instanceof UpdateError);assert.match(error.message,/background\.js 没能恢复/);assert.match(error.message,/从管理页下载扩展包/);return true;});
 });
 
 test('文件夹确认：只有从扩展地址读得回随机文件才算，探针文件不留下',async t=>{
@@ -125,7 +125,7 @@ test('一键更新：点击过期、选择框弹不出来时，让用户再点�
 test('一键更新：用户不允许编辑时停止，不退回选择框',async t=>{
  const loaded=installed(),{store}=memoryStore(loaded);loaded.permission='denied';let picks=0;
  environment(t,{loaded,pick:async()=>{picks++;return loaded;}});
- await assert.rejects(updateExtension(store),/没有得到编辑文件的允许/);assert.equal(picks,0);
+ await assert.rejects(updateExtension(store),/没有允许编辑/);assert.equal(picks,0);
 });
 
 test('一键更新：选错文件夹时不写入，忘掉记住的文件夹，并给出查看入口',async t=>{
@@ -143,7 +143,7 @@ test('一键更新：后台拒绝或下载失败时不写入，原因讲给用�
  const loaded=installed(),{store}=memoryStore();environment(t,{loaded,offer:{error:'Error: 连上服务后才能更新。'},pick:async()=>loaded});
  await assert.rejects(updateExtension(store),error=>(error as Error).message==='连上服务后才能更新。');
  const again=installed();environment(t,{loaded:again,offer:offerFor(release()),pick:async()=>again});
- await assert.rejects(updateExtension(memoryStore().store),/下载更新包失败/);assert.equal(read(again.files.get('background.js')),'old background');
+ await assert.rejects(updateExtension(memoryStore().store),/下载失败，文件没动/);assert.equal(read(again.files.get('background.js')),'old background');
 });
 
 test('文件已经换过时只差重载：读的是硬盘上的版本，不是内存里的',async t=>{

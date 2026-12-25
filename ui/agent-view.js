@@ -1,19 +1,19 @@
 /** 客户端启动时 MCP 就连上了，所以有会话只算待命，“使用中”只看实际操作。 */
 export function agentConnection(agent) {
-  if (agent.connectionState === 'unavailable') return { label: '状态未知', tone: 'unavailable', detail: '暂时无法确认这个远程 Agent 的状态。' };
-  if (working(agent)) return { label: '使用中', tone: 'active', detail: agent.activeOperations > 0 ? `${agent.activeOperations} 个操作正在执行。` : '占用着标签页，或刚操作过这个浏览器。' };
-  if (agent.connectionState === 'connected') return { label: '待命', tone: 'standby', detail: '客户端连着，现在没有操作这个浏览器。' };
-  return { label: '未连接', tone: 'disconnected', detail: '有访问授权，现在没有连接。' };
+  if (agent.connectionState === 'unavailable') return { label: '状态未知', tone: 'unavailable', detail: '暂时读不到状态。' };
+  if (working(agent)) return { label: '使用中', tone: 'active', detail: agent.activeOperations > 0 ? `${agent.activeOperations} 个操作正在执行。` : '占用着标签页，或刚操作过。' };
+  if (agent.connectionState === 'connected') return { label: '待命', tone: 'standby', detail: '连着，没在操作。' };
+  return { label: '未连接', tone: 'disconnected', detail: '已授权，没有连接。' };
 }
 const working = agent => agent.working ?? agent.activeOperations > 0;
 const moment = value => { const time = new Date(value); return Number.isNaN(time.getTime()) ? '' : time.toLocaleString('zh-CN', {month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit',hour12:false}); };
 export function agentLastUsed(agent) {
   if (agent.lastUsedAt) return `上次使用 ${moment(agent.lastUsedAt)}`;
-  return agent.sessions ? '还没用过这个浏览器' : '';
+  return agent.sessions ? '还没用过' : '';
 }
 export function groupState(group) {
-  if (!group.online) return { label: '已断开', tone: 'disconnected', detail: '这条会话已经结束，标签组很快会解散，标签页留着。' };
-  return group.working ? { label: '使用中', tone: 'active', detail: '正在操作这个标签组，或刚操作过。' } : { label: '待命', tone: 'standby', detail: '会话连着，现在没有操作。' };
+  if (!group.online) return { label: '已断开', tone: 'disconnected', detail: '会话已结束，组即将解散，标签页保留。' };
+  return group.working ? { label: '使用中', tone: 'active', detail: '正在操作，或刚操作过。' } : { label: '待命', tone: 'standby', detail: '连着，没在操作。' };
 }
 export function sortAgents(agents,unified=false) {
   const rank=agent=>working(agent)?4:agent.connectionState==='connected'?3:agent.connectionState==='recent'?2:agent.connectionState==='disconnected'?1:0;
@@ -81,7 +81,7 @@ export function agentCard(agent, options = {}) {
       const line=node('div',undefined,'agent-machine');
       line.append(node('span',source.hostname||'机器名未上报','agent-machine-name'));
       const addresses=Array.isArray(source.reportedAddresses)?source.reportedAddresses:[];
-      const evidence=[source.reportSource==='setup_report'?'接入时登记':source.reportSource==='runtime_report'?'连接时上报':'',agent.connectionState==='unavailable'?'来源状态暂不可确认':!source.connected?'上次接入':'',source.records>1?`${source.records} 条来源记录`:''].filter(Boolean).join(' · ');
+      const evidence=[source.reportSource==='setup_report'?'接入时登记':source.reportSource==='runtime_report'?'连接时上报':'',agent.connectionState==='unavailable'?'来源状态未知':!source.connected?'上次接入':'',source.records>1?`${source.records} 条来源记录`:''].filter(Boolean).join(' · ');
       if(options.compact){
         const selected=compactSourceAddress(source,options.preferredAddress);
         line.append(node('span',selected?`登记 IP：${selected}`:addresses.length?'暂无可展示的登记 IP':'登记 IP 未上报','agent-machine-address'));
@@ -89,14 +89,14 @@ export function agentCard(agent, options = {}) {
         details.append(node('summary','来源详情'));
         const content=node('div',undefined,'agent-machine-detail-content');
         content.append(node('span',addresses.length?`全部登记 IP：${addresses.join(' · ')}`:'登记 IP 未上报','agent-machine-addresses'));
-        if(source.peerAddress)content.append(node('span',`服务观察到的连接来源 IP：${source.peerAddress}`,'agent-machine-peer'));
+        if(source.peerAddress)content.append(node('span',`连接来源 IP：${source.peerAddress}`,'agent-machine-peer'));
         if(evidence)content.append(node('span',evidence,'agent-machine-evidence'));
-        content.append(node('span','登记地址由客户端报告；默认展示一个地址，不表示唯一 IP 或主网卡。','agent-machine-note'));
+        content.append(node('span','登记 IP 由客户端上报，不一定是唯一的。','agent-machine-note'));
         details.append(content);line.append(details);
       }else{
         const addressText=addresses.length?`${source.reportSource==='setup_report'?'登记 IP':'上报 IP'}：${addresses.join(' · ')}`:source.peerAddress?`连接来源 IP：${source.peerAddress}`:'IP 未上报';
         const address=node('span',addressText,'agent-machine-address');
-        if(source.peerAddress&&addresses.length)address.title=`服务观察到的连接来源 IP：${source.peerAddress}；登记地址由客户端所在电脑上报。`;
+        if(source.peerAddress&&addresses.length)address.title=`连接来源 IP：${source.peerAddress}；登记 IP 由客户端上报。`;
         line.append(address);
         if(evidence)line.append(node('span',evidence,'agent-machine-evidence'));
       }
@@ -118,7 +118,7 @@ export function agentCard(agent, options = {}) {
   const usage = [count ? `${count} 个会话` : '', agentLastUsed(agent)].filter(Boolean).join(' · ');
   if (usage) state.append(node('small', usage));
   const work = node('div', undefined, 'agent-work'); const tabs = Array.isArray(agent.tabs) ? agent.tabs : [];
-  if (!tabs.length && agent.activeOperations > 0) work.append(node('span', '正在执行浏览器操作', 'agent-work-empty'));
+  if (!tabs.length && agent.activeOperations > 0) work.append(node('span', '正在操作', 'agent-work-empty'));
   for (const tab of tabs.slice(0, 8)) {
     const line = node('div', undefined, 'agent-tab'), label = options.tabTitles?.get(`${tab.profileId}:${tab.tabId}`) || `标签 ${tab.tabId}`;
     const profile = !options.currentProfileId && options.profileNames?.get(tab.profileId);
@@ -155,8 +155,8 @@ export function groupCard(group, options = {}) {
   }
   if (group.tabs.length > 8) work.append(node('small', `另有 ${group.tabs.length - 8} 个标签页`));
   const actions = node('div', undefined, 'group-actions');
-  if (options.onShow) actions.append(groupButton('显示标签组', '切到这个标签组所在的窗口。', button => options.onShow(group, button)));
-  if (options.onRelease) actions.append(groupButton('结束并释放', '解散标签组、释放占用，标签页留着。会话还连着的话，下次开标签页会再建一个组。', button => options.onRelease(group, button)));
+  if (options.onShow) actions.append(groupButton('显示标签组', '切到它所在的窗口。', button => options.onShow(group, button)));
+  if (options.onRelease) actions.append(groupButton('结束并释放', '解散标签组、释放占用，标签页保留。', button => options.onRelease(group, button)));
   card.append(identity, state, work); if (actions.children.length) card.append(actions); return card;
 }
 export function operationLabel(operation) {

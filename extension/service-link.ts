@@ -62,7 +62,7 @@ export class ServiceLink {
         this.socket = undefined; this.bridge = undefined; this.compatible = false;
         this.service = { canManage: false, ...(this.service.machine ? { machine: this.service.machine } : {}) };
         this.clearTimers();
-        if (this.status.state !== 'error') this.status = { state: 'offline', message: '服务尚未连接，将自动重试。请核对地址、网络及服务器证书。' };
+        if (this.status.state !== 'error') this.status = { state: 'offline', message: '连不上服务，自动重试中。' };
         this.host.disconnected(this);
         this.retry = setTimeout(() => void this.connect(), this.retryMs);
         this.retryMs = Math.min(this.retryMs * 2, RETRY_MAX_MS);
@@ -113,7 +113,7 @@ export class ServiceLink {
       ...(typeof frame.serviceMachine === 'string' && frame.serviceMachine ? { machine: frame.serviceMachine.slice(0, 64) } : {}),
       ...(typeof release?.version === 'string' && typeof release.versionName === 'string' ? { extensionRelease: { version: release.version, versionName: release.versionName } } : {}),
     };
-    this.status = this.compatible ? { state: 'connected', message: '已连接服务' } : { state: 'error', message: '服务与扩展版本不兼容：更新两者为同一版本，或刷新回滚后的扩展。' };
+    this.status = this.compatible ? { state: 'connected', message: '已连接服务' } : { state: 'error', message: '版本不兼容，请把服务和扩展更新到同一版本。' };
     this.retryMs = RETRY_MIN_MS;
     if (this.heartbeat) clearInterval(this.heartbeat);
     this.heartbeat = setInterval(() => { if (current.readyState === WebSocket.OPEN) current.send(JSON.stringify({ type: 'ping' })); }, HEARTBEAT_MS);

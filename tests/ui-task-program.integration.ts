@@ -35,7 +35,7 @@ test('真实管理页：条件/循环及结果绑定保存无损，总执行上�
   assert.deepEqual(originals, flow.definition.steps);
   await page.$eval('#task-max-executed-steps', node => { (node as HTMLInputElement).value = '81'; node.dispatchEvent(new Event('input', { bubbles: true })); });
   await page.click('#save-workflow');
-  await page.waitForFunction(() => document.querySelector('#status')!.textContent!.includes('流程版本 2 已保存'));
+  await page.waitForFunction(() => document.querySelector('#status')!.textContent!.includes('版本 2 已保存'));
   const updated = f.service.tasks.getWorkflow(profile.id, flow.id);
   assert.equal(updated.definition.maxExecutedSteps, 81); assert.deepEqual(updated.definition.steps, flow.definition.steps);
   await mkdir(path.join(projectDir, '.local', 'verification'), { recursive: true });

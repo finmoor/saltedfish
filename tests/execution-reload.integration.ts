@@ -43,7 +43,7 @@ test('重载把后台弄丢了：设置页写明没有启动，点重新加载�
  await until(()=>!running(),'重载时断开');
  const skip=()=>t.diagnostic('这次 Chrome 没有丢下新后台，后面没测到');if(await until(()=>running()===version,'',4000).catch(()=>false))return skip();
  // 慢机器上新后台可能只是连得慢：等提示的同时看它回来没有。
- const again=await open(),seen=await until(async()=>running()===version?'连回来了':await again.evaluate(()=>document.querySelector('#update-title')!.textContent==='扩展的后台没有启动'&&!document.querySelector<HTMLElement>('#update-strip')!.hidden)&&'提示','设置页写明后台没有启动',30000);
+ const again=await open(),seen=await until(async()=>running()===version?'连回来了':await again.evaluate(()=>document.querySelector('#update-title')!.textContent==='扩展后台没启动'&&!document.querySelector<HTMLElement>('#update-strip')!.hidden)&&'提示','设置页写明后台没有启动',30000);
  if(seen!=='提示')return skip();
  await again.click('#update-button');await until(()=>running()===version,'点重新加载后连回来');
 });

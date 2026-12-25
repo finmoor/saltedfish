@@ -57,7 +57,7 @@ export function initializeActivity({ call, request, el, button, run, status, get
     const current = scope();
     return revision === generation && selection.profileId === current.profileId && selection.filter === current.filter && selection.offset === current.offset;
   }
-  function invalidate(message = '正在读取操作记录…') {
+  function invalidate(message = '正在读取…') {
     generation++;
     recovery = undefined;
     nextOffset = null; // 上一次读取留下的“下一页”指针在新的读取完成前不可信
@@ -76,8 +76,8 @@ export function initializeActivity({ call, request, el, button, run, status, get
   function offlineExplanation(profile, offer) {
     const seen = lastSeenText(profile, getCheckedAt(), true);
     return offer
-      ? `这个浏览器当前未连接，${seen}。解除保护要回到原页面核查，所以现在无法确认这些记录。扩展重装过或换了文件夹的，到“浏览器”里原卡片点“重新连接”接回，再在原页面核查。只有这个 Chrome 配置已经不存在（删掉了，再也连不回来）时，才放弃整个配置。`
-      : `这个浏览器当前未连接，${seen}。解除保护要回到原页面核查：请先打开原来的 Chrome 继续连接；扩展重装过或换了文件夹的，到“浏览器”里原卡片点“重新连接”接回，再在原页面核查。超过 ${ABANDON_AFTER_HOURS} 小时没有出现，才可以放弃这个配置。`;
+      ? `未连接，${seen}，没法看原页面。扩展重装或换过文件夹的，到“浏览器”点“重新连接”；这个 Chrome 配置已经删掉的，才放弃。`
+      : `未连接，${seen}，没法看原页面。先打开原来的 Chrome；扩展重装或换过文件夹的，到“浏览器”点“重新连接”。离线满 ${ABANDON_AFTER_HOURS} 小时才能放弃。`;
   }
   /** @param {import('./contracts.js').ProfileState} profile */
   function offlineBanner(profile) {
@@ -101,7 +101,7 @@ export function initializeActivity({ call, request, el, button, run, status, get
     const notes = new Map();
     for (const [target, tabId] of targets) {
       const tab = tabs.find(item => item.tabId === tabId);
-      const note = tab ? `现在是：${tab.title || '(无标题)'}${tab.url ? ` · ${tab.url}` : ''}` : '现在没有这个标签页（关掉了，或者 Chrome 重启过）';
+      const note = tab ? `现在是：${tab.title || '(无标题)'}${tab.url ? ` · ${tab.url}` : ''}` : '标签页已经不在（关了，或 Chrome 重启过）';
       notes.set(tabId, { note, exists: !!tab }); target.append(el('div', note, 'url'));
     }
     tabNotes = notes;
@@ -110,7 +110,7 @@ export function initializeActivity({ call, request, el, button, run, status, get
   async function load() {
     const selection = scope();
     tabNotes = new Map();
-    invalidate(selection.profileId ? '正在读取操作记录…' : '选择浏览器后查看操作记录。');
+    invalidate(selection.profileId ? '正在读取…' : '先选浏览器。');
     const revision = generation;
     if (!selection.profileId) return;
     /** @type {Pick<import('./contracts.js').OperationsQuery, 'state' | 'acknowledged'>} */
@@ -126,7 +126,7 @@ export function initializeActivity({ call, request, el, button, run, status, get
       nextButton.disabled = nextOffset === null;
       pageLabel.textContent = `${data.total} 条 · 第 ${Math.floor(offset / pageSize) + 1} 页`;
       root.replaceChildren();
-      if (!data.items.length) { root.append(el('p', selection.filter === 'review' ? '这个浏览器没有待核查操作。可切换到全部记录查看历史。' : '当前筛选没有操作记录。', 'empty')); return; }
+      if (!data.items.length) { root.append(el('p', selection.filter === 'review' ? '没有待核查的操作。' : '没有记录。', 'empty')); return; }
       const table = el('table'), head = el('thead'), header = el('tr'), body = el('tbody');
       for (const label of ['状态', '操作与目标', '处理']) header.append(el('th', label));
       head.append(header); table.append(head, body);
@@ -140,9 +140,9 @@ export function initializeActivity({ call, request, el, button, run, status, get
         description.append(el('div', toolText(item.tool)), target, el('small', new Date(item.startedAt).toLocaleString()), el('code', item.id, 'operation-id'));
         if (item.errorCode) description.append(el('div', item.errorCode, 'url'));
         if (item.state === 'unknown' && !item.acknowledgedAt) {
-          const control = button('核查并解除保护', () => openRecovery(item, selection, revision));
+          const control = button('核查', () => openRecovery(item, selection, revision));
           control.dataset.recover = item.id; actions.append(control);
-        } else if (item.acknowledgedAt) actions.append(el('small', '已确认结果'));
+        } else if (item.acknowledgedAt) actions.append(el('small', '已确认'));
         row.append(el('td', stateLabels[item.state], `state ${item.state}`), description, actions); body.append(row);
       }
       // 离线的浏览器无法在原页面核查：列表上方说明原因，并在它长期不会再出现时给出放弃整个配置的出口。
@@ -152,9 +152,9 @@ export function initializeActivity({ call, request, el, button, run, status, get
       if (profile?.online) void describeTabs(selection, revision, targets);
     } catch (error) {
       if (!isCurrent(revision, selection)) return;
-      // 失败页之后没有可信的“下一页”，但仍可回到上一页，或用“刷新记录”重试同一页。
+      // 失败页之后没有可信的“下一页”，但仍可回到上一页，或用“刷新”重试同一页。
       previousButton.disabled = offset === 0;
-      root.replaceChildren(el('p', `操作记录读取失败。${error instanceof Error ? error.message : String(error)} 点击“刷新记录”重试。`, 'empty'));
+      root.replaceChildren(el('p', `读取失败。${error instanceof Error ? error.message : String(error)} 点“刷新”重试。`, 'empty'));
       throw error;
     }
   }
@@ -169,7 +169,7 @@ export function initializeActivity({ call, request, el, button, run, status, get
     // 标签页还在、浏览器在线时，给一个直接去那个标签页的按钮，不用自己在一堆窗口里找。
     const tabId = item.tabId;
     tabActions.hidden = !(typeof tabId === 'number' && tabNote?.exists && profile?.online !== false); tabStatus.textContent = '';
-    showTab.onclick = () => { if (typeof tabId !== 'number') return; void run(showTab, async () => { await call('chrome_focus_tab', { profileId: selection.profileId, tabId }); tabStatus.textContent = '已切到这个标签页，去那个 Chrome 窗口里看。'; }); };
+    showTab.onclick = () => { if (typeof tabId !== 'number') return; void run(showTab, async () => { await call('chrome_focus_tab', { profileId: selection.profileId, tabId }); tabStatus.textContent = '已切过去，到那个 Chrome 窗口里看。'; }); };
     // 配置当前离线时服务端会拒绝解除：提前说明原因，并在它长期不会再出现时给出放弃整个配置的出口（在线配置不显示任何提示）。
     const offline = profile?.online === false ? profile : undefined, offer = !!offline && canOfferAbandon(offline, getCheckedAt());
     offlineHint.hidden = !offline; abandonFromRecovery.hidden = !offer;
@@ -182,11 +182,11 @@ export function initializeActivity({ call, request, el, button, run, status, get
   }
   async function recover() {
     const target = recovery;
-    if (!target || !isCurrent(target.revision, target.selection) || !reviewed.checked) throw new Error('目标已经变化。请重新打开这条记录并核查。');
+    if (!target || !isCurrent(target.revision, target.selection) || !reviewed.checked) throw new Error('目标已变化，请重新打开核查。');
     try { await call('chrome_recover_operation', { operationId: target.item.id, acknowledged: true }); }
     catch (error) {
       // 核查途中配置离线：服务端的说明指向管理接口，对界面用户没有意义，换成能照着做的话。
-      if (errorCode(error) === 'PROFILE_OFFLINE') throw new Error('这个浏览器刚刚断开连接，没法在原页面核查：请先打开原来的 Chrome 继续连接后再确认。如果这个配置已经不存在，请改用“放弃此配置…”。');
+      if (errorCode(error) === 'PROFILE_OFFLINE') throw new Error('浏览器刚断开，请先打开原来的 Chrome。这个配置已经删掉的，用“放弃此配置…”。');
       throw error;
     }
     if (!isCurrent(target.revision, target.selection)) return;
@@ -213,16 +213,16 @@ export function initializeActivity({ call, request, el, button, run, status, get
   const abandonReady = () => !!abandoning && abandoning.preview.canAbandon && abandoning.preview.unknown > 0 && typedCount() === String(abandoning.preview.unknown);
   /** 不能放弃时的原因（能放弃则为空）。 @param {import('./contracts.js').AbandonPreview} preview */
   function blockedReason(preview) {
-    if (preview.online) return '这个配置当前在线，不能放弃。请回到原页面核查，再用“解除保护”确认。';
-    if (preview.running) return `这个配置还有 ${preview.running} 个操作仍在运行，不能放弃；等它们结束后再试。`;
-    if (!preview.unknown) return '这个配置已经没有待核查的记录，不需要放弃。';
+    if (preview.online) return '在线，不能放弃。请到原页面核查，再解除保护。';
+    if (preview.running) return `还有 ${preview.running} 个操作在运行，等结束后再试。`;
+    if (!preview.unknown) return '没有待核查的记录，不用放弃。';
     return '';
   }
   /** 把预览画进对话框。每次重画都清空已输入的数量：数量必须针对眼前这份记录重新确认。 @param {import('./contracts.js').AbandonPreview} preview @param {string} name */
   function renderAbandon(preview, name) {
     abandonContext.textContent = [name, `配置 ID：${preview.profileId}`,
-      `${preview.online ? '当前在线' : '当前未连接'} · ${lastSeenText({ lastSeen: preview.lastSeen }, getCheckedAt(), true)}`,
-      `待核查的操作：${preview.unknown} 条${preview.running ? `；另有 ${preview.running} 个操作仍在运行` : ''}`].join('\n');
+      `${preview.online ? '在线' : '未连接'} · ${lastSeenText({ lastSeen: preview.lastSeen }, getCheckedAt(), true)}`,
+      `待核查 ${preview.unknown} 条${preview.running ? `，另有 ${preview.running} 个在运行` : ''}`].join('\n');
     abandonList.replaceChildren();
     for (const item of preview.operations) {
       const row = el('li'), heading = el('div');
@@ -232,8 +232,8 @@ export function initializeActivity({ call, request, el, button, run, status, get
     }
     abandonList.setAttribute('aria-label', `${name} 的待核查操作，最新的在前`);
     const total = preview.unknown + preview.running;
-    abandonMore.hidden = total <= preview.operations.length; abandonMore.textContent = `仅列出最近 ${preview.operations.length} 条，共 ${total} 条。`;
-    abandonCountText.textContent = `请输入待核查记录的总数（${preview.unknown}）以确认放弃`;
+    abandonMore.hidden = total <= preview.operations.length; abandonMore.textContent = `只列最近 ${preview.operations.length} 条，共 ${total} 条。`;
+    abandonCountText.textContent = `输入待核查的条数（${preview.unknown}）确认放弃`;
     abandonCount.value = ''; abandonCount.disabled = !(preview.canAbandon && preview.unknown > 0); abandonConfirm.disabled = true;
     abandonFeedback.dataset.error = 'true'; abandonFeedback.textContent = blockedReason(preview);
   }
@@ -277,8 +277,8 @@ export function initializeActivity({ call, request, el, button, run, status, get
     const code = errorCode(error);
     if (code !== 'ABANDON_COUNT_CHANGED' && code !== 'PROFILE_ONLINE' && code !== 'OPERATION_RUNNING') return error;
     const latest = await refreshAbandon(target);
-    if (code === 'PROFILE_ONLINE') return new Error('这个配置刚刚重新连接了，不能放弃。请回到原页面核查，再用“解除保护”确认。');
-    if (code === 'ABANDON_COUNT_CHANGED') return new Error(`待核查记录在你查看之后发生了变化${latest ? `（现在是 ${latest.unknown} 条）。已按最新记录重新列出，请核对后再输入数量确认。` : '。请关闭这个窗口，重新打开后再试。'}`);
+    if (code === 'PROFILE_ONLINE') return new Error('刚连上，不能放弃。请到原页面核查，再解除保护。');
+    if (code === 'ABANDON_COUNT_CHANGED') return new Error(`待核查的记录变了${latest ? `（现在 ${latest.unknown} 条），已重新列出，请核对后再输入。` : '，请重新打开再试。'}`);
     return error;
   }
   function fallbackFocus() {
@@ -291,14 +291,14 @@ export function initializeActivity({ call, request, el, button, run, status, get
   }
   async function abandon() {
     const target = abandoning;
-    if (!target || !abandonReady()) throw new Error('请先输入预览里的待核查记录数量。');
+    if (!target || !abandonReady()) throw new Error('请先输入待核查的条数。');
     const { profileId, name, preview } = target;
     const result = await request('/profiles/abandon', 'POST', { profileId, expectedUnknown: preview.unknown, confirm: true }).catch(async error => { throw await explainRejection(error, target); });
     abandonDialog.close();
     await onAbandoned();
     try { await load(); } catch { /* 列表自己会显示读取失败 */ }
     status.dataset.error = 'false';
-    status.textContent = `已放弃「${name}」：确认了 ${result.acknowledged} 条待核查记录${result.forgotten ? '，并把它从列表移除' : ''}。没有连接浏览器，也没有重放任何操作。`;
+    status.textContent = `已放弃「${name}」：确认了 ${result.acknowledged} 条待核查记录${result.forgotten ? '，已从列表移除' : ''}。`;
     settleFocus();
   }
   abandonCount.oninput = () => { abandonConfirm.disabled = !abandonReady(); };
@@ -335,6 +335,6 @@ export function initializeActivity({ call, request, el, button, run, status, get
     },
     /** 概览上的“放弃此配置…”：读预览、打开对话框。 @param {string} profileId @param {HTMLElement} [opener] */
     abandon(profileId, opener) { return openAbandon(profileId, opener); },
-    reset() { abandonOpens++; offset = 0; nextOffset = null; invalidate('选择浏览器后查看操作记录。'); },
+    reset() { abandonOpens++; offset = 0; nextOffset = null; invalidate('先选浏览器。'); },
   };
 }

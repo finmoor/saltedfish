@@ -108,10 +108,10 @@ test('一次信任预览如实说明授权范围：能做什么、服务端仍�
       for (const name of ['chrome_action', 'chrome_evaluate']) assert.equal(toolMap.get(name)!.readOnly, false, `${name} 是写工具：一次信任之后不再逐次确认`);
       assert.match(text, /已登录的身份/, `${client}：要说明是以浏览器里已登录的身份操作网站`);
       // 服务端仍然限制什么：管理页保护、授权范围与只读、只接本机 Agent；文件路径交给 Agent 自己的权限设置，只拦数据目录
-      for (const fact of ['授权给该客户端的 Chrome 配置', '只读授权不能执行写操作', '服务管理页', '扩展自身页面', '不能被读取或操作', '不能把标签页导航到它们', '标签页列表里隐藏', '只能从服务所在的电脑连接', '自己的权限设置', '数据目录', 'Chrome 下载的那个文件']) assert.ok(text.includes(fact), `${client}：说明里缺少“${fact}”`);
+      for (const fact of ['只能用授权给它的浏览器', '只读授权不能写', '管理页和扩展页面读不到、动不了，也不能打开', '只能从服务这台电脑连接', '由 Agent 自己的权限决定', '数据目录', '网络共享路径', '导出 Chrome 下载的文件要另装助手']) assert.ok(text.includes(fact), `${client}：说明里缺少“${fact}”`);
       // 撤销：只管之后的调用
-      assert.match(text, /撤销只阻止之后的调用，已发出的操作不会撤回/);
-      assert.match(text, /并不撤销该客户端在 SaltedFish 的授权/);
+      assert.match(text, /撤销只挡之后的调用，已发出的操作不收回/);
+      assert.match(text, /恢复审批不等于撤销授权/);
       // 旧文案的笼统说法不能回来：它曾让人以为范围约束总是成立
       assert.ok(!text.includes('范围仍受本机客户端授权与远程账号选择限制'), `${client}：旧的笼统说法不应保留`);
       assert.ok(!text.includes('上传和页面脚本'), `${client}：旧文案把上传和页面脚本并列成无条件能力`);
@@ -119,7 +119,7 @@ test('一次信任预览如实说明授权范围：能做什么、服务端仍�
     // 保留审批的接入不改变审批，不应带一次信任的授权说明；撤销预览要说明撤销的边界
     assert.ok(!(await setup.preview('codex', { configPath: file('codex'), trust: 'preserve' })).notices.join('\n').includes('一次信任'));
     const revoke = (await setup.preview('codex', { configPath: file('codex'), trust: 'prompt' })).notices.join('\n');
-    assert.match(revoke, /交回客户端审批/); assert.match(revoke, /已发出的操作不会撤回/); assert.match(revoke, /不会撤销该客户端在 SaltedFish 的授权/);
+    assert.match(revoke, /交回客户端审批/); assert.match(revoke, /已发出的操作不收回/); assert.match(revoke, /不会撤销它在 SaltedFish 的授权/);
   } finally { await temp.cleanup(); }
 });
 

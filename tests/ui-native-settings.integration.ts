@@ -38,7 +38,7 @@ test('Windows真实Chrome点击扩展设置经Native Messaging登录目标页，
   const before:number=codeRequests;await options.bringToFront();await options.click('#'+button);
   // 不拦截click，不替换sendNativeMessage。Chrome启动实际exe，exe->CLI->一次性码->真实管理页。
   await dashboard.waitForFunction(route=>location.hash.startsWith('#'+route)&&document.querySelector<HTMLElement>('#login')!.hidden&&!document.querySelector<HTMLElement>('#'+route)!.hidden,{timeout:20000},route);
-  await options.waitForFunction(()=>document.querySelector('#settings-launch-message')?.textContent==='已打开当前服务的管理页。');
+  await options.waitForFunction(()=>document.querySelector('#settings-launch-message')?.textContent==='已打开管理页。');
   assert.equal(codeRequests,before+1,'每次用户点击只签发一次登录码');assert.equal(f.sessions.stats().pendingCodes,0,'目标页已消费一次性登录码');
   assert.equal(await dashboard.evaluate(()=>window.name),'native-messaging-same-profile');assert.equal((await browser.pages()).filter(page=>page.url().startsWith(`http://127.0.0.1:${f.config.port}/`)).length,1);
   assert.equal(await dashboard.evaluate(()=>location.search),'','地址栏不残留登录参数');

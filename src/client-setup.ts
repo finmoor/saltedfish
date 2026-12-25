@@ -146,10 +146,10 @@ export class ClientSetup {
   async inspect(client: SetupClient, selection: SetupSelection = {}) {
     const target = await this.target(client, selection), text = await readConfig(target);
     const { format, current, data, name } = clientDocument(client, text || '', selection.format);
-    if (current === undefined) return { connection: 'not_configured', format, note: '尚未接入 SaltedFish' };
-    if (current.enabled === false || current.disabled === true || (client === 'codebuddy' && data.disabledMcpServers?.includes?.(name))) return { connection: 'disabled', format, note: '已在 Agent 配置中停用' };
+    if (current === undefined) return { connection: 'not_configured', format, note: '还没接入' };
+    if (current.enabled === false || current.disabled === true || (client === 'codebuddy' && data.disabledMcpServers?.includes?.(name))) return { connection: 'disabled', format, note: '已在 Agent 配置里停用' };
     // 还没建过独立凭据，配置里的连接就不是这次安装写的。
-    if (clientLazyCredential(client) && !this.options.entries?.[client] && !await savedCredential(this.config.dataDir, client)) return { connection: 'other_config', format, note: '已有不同的 SaltedFish 连接，请预览后决定是否更新' };
+    if (clientLazyCredential(client) && !this.options.entries?.[client] && !await savedCredential(this.config.dataDir, client)) return { connection: 'other_config', format, note: '已有另一个 SaltedFish 连接，预览后决定是否更新' };
     const expected = await this.entry(client, selection);
     // agy 的地址键名是 url，它自己的 mcp add 还写旧名 serverUrl，两个都认。
     const currentUrl = client === 'agy' ? current.url ?? current.serverUrl : current.url;
@@ -173,11 +173,11 @@ export class ClientSetup {
     };
     // 升级前写的 launcher 入口还能用，也算这次安装的，下次升级或接入时换成 HTTP。
     const matches = matchesEntry(expected) || ('url' in expected && !this.options.entries?.[client] && matchesEntry(await this.stdioEntry(client)));
-    if (!matches || current.env_vars?.length || current.env_http_headers || current.bearer_token_env_var || current.cwd) return { connection: 'other_config', format, note: '已有不同的 SaltedFish 连接，请预览后决定是否更新' };
+    if (!matches || current.env_vars?.length || current.env_http_headers || current.bearer_token_env_var || current.cwd) return { connection: 'other_config', format, note: '已有另一个 SaltedFish 连接，预览后决定是否更新' };
     const permission = name === MCP_NAME ? browserPermission : legacyBrowserPermission;
     // pi 默认不逐次确认工具调用，接入就等于信任；pi-mcp-adapter 的 approveTools 归用户自己管。
     const trusted = client === 'codex' ? current.default_tools_approval_mode === 'approve' : client === 'opencode' && format === 'v2' ? Array.isArray(data.permissions) && data.permissions.findLast((rule:any) => rule?.action === permission && rule.resource === '*')?.effect === 'allow' : client === 'claude' || client === 'agy' || client === 'codebuddy' ? ({ claude: claudeTrusted, agy: agyTrusted, codebuddy: codebuddyTrusted }[client])(await readConfig(await this.permissionTarget(client, selection)) ?? '', name) : client === 'pi';
-    return { connection: 'configured', format, trusted, note: name === MCP_NAME ? '已配置此安装；连接是否可用需另行检查' : `已配置此安装；旧连接名 ${LEGACY_MCP_NAME} 会在下次接入时改为 ${MCP_NAME}` };
+    return { connection: 'configured', format, trusted, note: name === MCP_NAME ? '已接入，点“检查连接”确认可用' : `已接入；旧连接名 ${LEGACY_MCP_NAME} 下次接入时改为 ${MCP_NAME}` };
   }
   async check(client: SetupClient, selection: SetupSelection = {}) {
     const target = await this.target(client, selection), before = await readConfig(target);
@@ -187,7 +187,7 @@ export class ClientSetup {
     const verification = await (this.options.verify || verifyClientEntry)(withCatalogRevision(await this.entry(client, selection), this.options.catalogRevision));
     await this.assertTarget(target);
     if (hash(await readConfig(target)) !== hash(before)) throw new BrowserError('CLIENT_CONFIG_CHANGED', '检查期间配置发生变化，请重新检测；没有改写文件。');
-    return { client, target, checkedAt: new Date().toISOString(), verification, note: '连接检查通过；这不代表 Agent 当前正在运行。' };
+    return { client, target, checkedAt: new Date().toISOString(), verification, note: '连接正常。' };
   }
   async detect() {
     return Promise.all(setupClients.map(async client => {
@@ -204,8 +204,8 @@ export class ClientSetup {
         const cliPaths = [...new Set((await Promise.all(candidates.map(async file => await exists(file) ? path.resolve(file) : undefined))).filter((value): value is string => !!value))];
         let state: Awaited<ReturnType<ClientSetup['inspect']>>;
         // 核对不了时说清原因和下一步：服务自己的连接配置还没生成（预览接入会生成），或者读配置出错（已经能用的可以不管）。
-        try { state = await this.inspect(client); } catch (error) { state = { connection: 'invalid', format: 'v2', note: error instanceof BrowserError ? error.message : (error as NodeJS.ErrnoException)?.code === 'ENOENT' ? '这台服务还没生成这个客户端的连接配置，没法和现有配置比对。点“预览接入”会生成，并列出要改什么。' : `没能核对这个客户端的配置（${String((error as Error)?.message ?? error).slice(0, 120)}）。它已经能用 SaltedFish 的话可以不管；要重新接入，点“预览接入”。` }; }
-        return { client, label: clientLabels[client], ...capabilities, target, configExists: await exists(target), cliDetected: cliPaths.length > 0, cliPaths, scope: clientUserOnly(client) ? '用户级配置；审批在客户端内管理' : '默认用户配置；项目设置可能覆盖它', ...state, error: undefined };
+        try { state = await this.inspect(client); } catch (error) { state = { connection: 'invalid', format: 'v2', note: error instanceof BrowserError ? error.message : (error as NodeJS.ErrnoException)?.code === 'ENOENT' ? '还没生成它的连接配置，点“预览接入”生成。' : `没能核对这个客户端的配置（${String((error as Error)?.message ?? error).slice(0, 120)}）。已经能用就不用管；要重新接入，点“预览接入”。` }; }
+        return { client, label: clientLabels[client], ...capabilities, target, configExists: await exists(target), cliDetected: cliPaths.length > 0, cliPaths, scope: clientUserOnly(client) ? '用户级配置，审批在客户端里管' : '用户级配置，项目设置可能覆盖它', ...state, error: undefined };
       } catch (error) { return { client, label: clientLabels[client], ...capabilities, error: error instanceof BrowserError ? error.message : '无法读取配置路径' }; }
     }));
   }
@@ -404,40 +404,40 @@ export class ClientSetup {
     }
     const highlights: string[] = [], attention = (note: string) => { notices.push(note); highlights.push(note); };
     const rules = await this.permissionSettings(client, selection, trust);
-    const notices = [selection.projectDirectory ? '此配置仅面向所选项目，请在该项目中打开客户端；项目原有信任与审批仍然有效。' : selection.configPath ? '这是明确选择的配置文件；需确认客户端实际加载它，向导不修改启动参数。' : '项目配置或受管理设置可能覆盖用户级条目，请在客户端 MCP 面板核对。'];
+    const notices = [selection.projectDirectory ? '只对所选项目生效，项目原有的审批不变。' : selection.configPath ? '请确认客户端会加载这个文件。' : '项目或组织的设置可能覆盖它，请在客户端的 MCP 面板核对。'];
     // 授权范围说明必须与服务端实际执行的边界一致（管理页保护 admin-origin-v1、文件路径检查 src/upload-policy.ts、/mcp 只收本机连接、客户端的账号与只读授权）；改动这些边界时同步改这里，tests/client-trust.test.ts 核对关键事实点。
     const limits = [
-      'SaltedFish 服务仍会限制它：只能使用授权给该客户端的 Chrome 配置，只读授权不能执行写操作；服务管理页和扩展自身页面受保护，不能被读取或操作，也不能把标签页导航到它们（管理页在标签页列表里隐藏地址和标题）；Agent 只能从服务所在的电脑连接；上传和保存文件能用哪些路径由 Agent 自己的权限设置决定，SaltedFish 只拒绝它自己的数据目录和网络共享路径；浏览器电脑上的下载导出需要可选本机助手，仅在明确请求时读取 Chrome 下载的那个文件。',
-      '撤销只阻止之后的调用，已发出的操作不会撤回。恢复审批只让工具重新需要你确认，并不撤销该客户端在 SaltedFish 的授权；要立即阻止访问，请在管理页“客户端授权”里撤销这个客户端（远程 Agent 在“远程服务器”页断开远程），或在扩展中暂停。请只对你信任的 Agent 开启一次信任。'];
-    if (trust === 'service') notices.push('一次信任后，此 Agent 调用本 MCP 当前及将来的所有浏览器工具都不再逐次确认：可在它获准使用的 Chrome 配置里点击、输入、读取页面内容、截图并执行页面脚本，等同于以这些配置里已登录的身份操作网站。其他 MCP、Shell 和模型配置保持。', ...limits);
+      '服务仍会限制它：只能用授权给它的浏览器，只读授权不能写；管理页和扩展页面读不到、动不了，也不能打开；只能从服务这台电脑连接；上传、保存文件的路径由 Agent 自己的权限决定，SaltedFish 只拒绝自己的数据目录和网络共享路径；导出 Chrome 下载的文件要另装助手。',
+      '只信任你放心的 Agent。要停，到管理页“访问权限”撤销，或在扩展里暂停；恢复审批不等于撤销授权。撤销只挡之后的调用，已发出的操作不收回。'];
+    if (trust === 'service') notices.push('一次信任后，它用现有和以后新增的浏览器工具都不再逐次确认：能以你已登录的身份点击、输入、读取页面、截图、执行页面脚本。其他 MCP 和设置不变。', ...limits);
     if (client === 'pi') {
-      attention('pi 默认不逐次确认工具调用，接入后就能用已登录的身份操作网站。');
-      if (requested === 'prompt') attention('SaltedFish 不改 pi 的审批；要停止它访问，在管理页撤销它的授权。');
+      attention('pi 默认不逐次确认，接入后就能用你已登录的身份操作网站。');
+      if (requested === 'prompt') attention('SaltedFish 不改 pi 的审批；要停，在管理页撤销它的授权。');
       notices.push(...limits);
       if (old?.exposure === undefined) notices.push('工具按需加载（exposure 设为 deferred），可以在 pi 的 /mcp 里改。');
       if (selection.projectDirectory) notices.push('pi 只在受信任的项目里读取 .pi/mcp.json。');
     }
-    if (client === 'claude-desktop') attention('Claude Desktop 开着的话，先完全退出（托盘里也退出）再接入，写完再打开；不然它退出时可能用旧配置盖掉刚写入的。工具审批在 Desktop 里确认，SaltedFish 不改它的审批设置。');
-    if (client === 'workbuddy') attention('WorkBuddy 需在 MCP 设置中刷新并批准 SaltedFish 配置，再新开会话；连接配置更新后可能需要重新批准。SaltedFish 不改它的审批设置。');
-    if (client === 'codebuddy') notices.push('CodeBuddy 项目和受管理的设置可能覆盖用户配置；项目 MCP 的首次启用仍需在客户端确认。');
-    if (client === 'codex' && trust === 'service' && Object.values(old?.tools || {}).some((tool: any) => tool.approval_mode && tool.approval_mode !== 'approve')) attention('保留已有的逐工具例外规则；这些工具仍按你原来的选择审批。');
-    if (client === 'opencode' && trust !== 'preserve') notices.push(`此连接使用直接工具模式；仅调整 ${browserPermission} 的审批，保留通用 execute 与其他工具规则。`);
-    if (trust === 'prompt') notices.push('取消此服务的默认信任，后续浏览器工具交回客户端审批；已有会话需重连。已发出的操作不会撤回，也不会撤销该客户端在 SaltedFish 的授权。');
-    if (old?.enabled === false || old?.disabled === true || (client === 'codebuddy' && data.disabledMcpServers?.includes?.(name))) attention('保留了此连接原有的禁用状态；接入后需在客户端 MCP 面板启用才可使用。');
-    if ('url' in entry) notices.push(`连接服务器：${new URL(entry.url).origin}。令牌只写入私有配置和备份，不在预览中显示。`);
-    if (client === 'claude' && trust === 'preserve') notices.push('Claude Code 的审批保持不变：首次调用浏览器工具时在 Claude Code 里确认。');
-    if (client === 'agy' && trust === 'preserve') notices.push('agy 的审批保持不变，按它自己的工具权限设置确认。');
-    if (pendingCredential && !(await savedCredential(this.config.dataDir, client))) notices.push(`确认接入后才会为 ${clientLabels[client]} 新建一份独立授权；预览和取消都不会创建。`);
+    if (client === 'claude-desktop') attention('先完全退出 Claude Desktop（托盘里也退出）再接入，不然它退出时可能用旧配置盖掉新的。审批在 Desktop 里确认。');
+    if (client === 'workbuddy') attention('在 WorkBuddy 的 MCP 设置里刷新并批准 SaltedFish，再新开会话；配置更新后可能要重新批准。');
+    if (client === 'codebuddy') notices.push('项目 MCP 第一次启用要在 CodeBuddy 里确认。');
+    if (client === 'codex' && trust === 'service' && Object.values(old?.tools || {}).some((tool: any) => tool.approval_mode && tool.approval_mode !== 'approve')) attention('保留已有的逐工具例外规则。');
+    if (client === 'opencode' && trust !== 'preserve') notices.push(`只改 ${browserPermission} 的审批，其他规则不变。`);
+    if (trust === 'prompt') notices.push('浏览器工具交回客户端审批，已有会话要重连。不会撤销它在 SaltedFish 的授权，已发出的操作不收回。');
+    if (old?.enabled === false || old?.disabled === true || (client === 'codebuddy' && data.disabledMcpServers?.includes?.(name))) attention('保留了原来的禁用状态，要用得在客户端的 MCP 面板启用。');
+    if ('url' in entry) notices.push(`连接服务器：${new URL(entry.url).origin}。令牌只写进配置和备份。`);
+    if (client === 'claude' && trust === 'preserve') notices.push('Claude Code 的审批保持不变。');
+    if (client === 'agy' && trust === 'preserve') notices.push('agy 的审批保持不变。');
+    if (pendingCredential && !(await savedCredential(this.config.dataDir, client))) notices.push(`接入时会为 ${clientLabels[client]} 新建一份独立授权。`);
     if (rules?.change) notices.push(`审批规则写入 ${rules.change.target}。`);
-    if (trust === 'service' && rules?.exceptions) attention('保留已有的逐工具例外规则；这些工具仍按你原来的选择审批。');
-    if (legacy) notices.push(`旧条目 ${LEGACY_MCP_NAME} 已移除，审批设置沿用；已有会话需要重连。`);
+    if (trust === 'service' && rules?.exceptions) attention('保留已有的逐工具例外规则。');
+    if (legacy) notices.push(`旧条目 ${LEGACY_MCP_NAME} 已移除，审批设置沿用，已有会话要重连。`);
     if (legacy && name === MCP_NAME) notices.push(`配置里同时有 ${MCP_NAME} 和 ${LEGACY_MCP_NAME}，以 ${MCP_NAME} 为准。`);
     if (client === 'claude' && selection.projectDirectory) {
       const userText = await readConfig(path.join(this.home, '.claude.json'));
       if (userText) {
         const user = parsed(userText, false), normalize = (value: string) => path.resolve(value).replaceAll('\\', '/').toLowerCase();
         const local = Object.entries(user.projects || {}).find(([key]) => normalize(key) === normalize(selection.projectDirectory!))?.[1] as any;
-        if (local?.mcpServers?.[MCP_NAME] || local?.mcpServers?.[LEGACY_MCP_NAME]) attention('此项目在 Claude 用户文件中还存在本地同名 MCP，可能优先于项目文件；未改动它，请在 Claude MCP 面板确认。');
+        if (local?.mcpServers?.[MCP_NAME] || local?.mcpServers?.[LEGACY_MCP_NAME]) attention('Claude 用户文件里还有这个项目的本地同名 MCP，可能优先，请在 Claude 的 MCP 面板确认。');
       }
     }
     const bom = source.startsWith('\ufeff') ? '\ufeff' : '', content = source.slice(bom.length);
@@ -464,7 +464,7 @@ export class ClientSetup {
     const files = source === after && rules?.change ? { ...rules.change, configTarget: target } : { target, before, after, ...(rules?.change ? { permissions: rules.change } : {}) };
     const plan: Plan = { id, client, ...files, entry, selection: { ...selection, trust, ...(client === 'opencode' ? { format } : {}) }, expires: Date.now() + 600000, ...(pendingCredential ? { pendingCredential } : {}) };
     const view = { planId: plan.id, client, target: plan.target, trust, mode: legacy ? 'migrate-server' : old ? 'replace-server' : 'add-server', unchanged: source === after && !rules?.change, backup: before !== undefined, notices, highlights,
-      description: trust === 'preserve' ? `仅合并 ${MCP_NAME} 服务条目，保留其他配置、模型和权限；先验证独立凭据与 MCP，再备份并写入。` : `${trust === 'service' ? '信任' : '恢复审批'} SaltedFish，并自动接入；写入前验证 MCP 与备份配置。` };
+      description: trust === 'preserve' ? `其他配置不变，写入前先验证、备份。` : `${trust === 'service' ? '信任它的浏览器操作' : '恢复审批'}，写入前先验证、备份。` };
     return { plan, view };
   }
   private async permissionSettings(client: SetupClient, selection: SetupSelection, trust: ClientTrust) {
@@ -498,7 +498,7 @@ export class ClientSetup {
       if (plan.before === plan.after && !plan.permissions) {
         if (hash(await readConfig(plan.target)) !== hash(plan.before)) throw new BrowserError('CLIENT_CONFIG_CHANGED', '验证期间配置发生变化，请重新预览。');
         this.plans.delete(id);
-        return { unchanged: true, client: plan.client, target: plan.target, trust: plan.selection.trust || 'preserve', verification, note: '接入与信任设置已经一致，未重复写入或生成备份。' };
+        return { unchanged: true, client: plan.client, target: plan.target, trust: plan.selection.trust || 'preserve', verification, note: '已经一致，没有改动。' };
       }
       const folder = path.join(this.config.dataDir, 'setup-backups'); await mkdir(folder, { recursive: true });
       const metadata = path.join(folder, `${id}.json`), ready = await exists(metadata);
@@ -531,7 +531,7 @@ export class ClientSetup {
         throw error;
       }
       this.plans.delete(id);
-      return { changeId: id, client: plan.client, target: plan.target, trust: plan.selection.trust || 'preserve', verification, note: plan.metadataOnly ? '机器信息已登记；客户端重连后显示。此次未连接网关，也未改变地址、凭据或审批。' : '配置已合并且 MCP 握手通过；在客户端新会话或 MCP 面板重连后生效，无需手动编辑配置。项目或组织策略仍可能覆盖此选择。' };
+      return { changeId: id, client: plan.client, target: plan.target, trust: plan.selection.trust || 'preserve', verification, note: plan.metadataOnly ? '机器信息已登记；客户端重连后显示。此次未连接网关，也未改变地址、凭据或审批。' : '已写入并连通；新开会话或重连 MCP 后生效。项目或组织的设置可能覆盖它。' };
     } finally { this.busy = false; }
   }
   async restore(id: string) {

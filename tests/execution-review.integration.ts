@@ -174,7 +174,7 @@ test('review regressions: input targeting, observation, keyboard, shadow events 
       try {
         await page.waitForFunction(async () => (await chrome.runtime.sendMessage({ type: 'settings.get' })).activities.length > 0);
         const busy = await page.evaluate((id: string) => chrome.runtime.sendMessage({ type: 'settings.save', resetIdentity: true, expectedProfileId: id }), old);
-        assert.match(busy.error, /操作进行中/);
+        assert.match(busy.error, /Agent 正在操作/);
       } finally { await running; await target.page.close(); }
       await page.evaluate(() => { document.querySelector('#identity-reset')!.closest('details')?.setAttribute('open', ''); });
       const cancelled = new Promise<string>((resolve, reject) => {
@@ -183,7 +183,7 @@ test('review regressions: input targeting, observation, keyboard, shadow events 
       });
       await page.click('#identity-reset');
       const message = await cancelled;
-      assert.match(message, /授权/); assert.match(message, /流程/); assert.match(message, /重新配对服务/);
+      assert.match(message, /授权/); assert.match(message, /流程/); assert.match(message, /重新配对/);
       assert.equal(await readIdentity(), old);
       await page.waitForFunction(() => !document.querySelector<HTMLButtonElement>('#identity-reset')!.disabled);
       page.once('dialog', dialog => { void dialog.accept(); });
@@ -199,7 +199,7 @@ test('review regressions: input targeting, observation, keyboard, shadow events 
       const stale = await page.evaluate((oldId: string) => chrome.runtime.sendMessage({ type: 'settings.save', resetIdentity: true, expectedProfileId: oldId }), old);
       assert.match(stale.error, /身份已变化/);
       const unconfirmed = await page.evaluate(() => chrome.runtime.sendMessage({ type: 'settings.save', resetIdentity: true }));
-      assert.match(unconfirmed.error, /尚未确认/);
+      assert.match(unconfirmed.error, /身份已变化/);
       assert.equal(await readIdentity(), next);
     } finally { await page.close(); }
   });

@@ -30,7 +30,7 @@ test('弹窗：配对密钥格式不对（被截断）时不发送、不清空�
   const m = await mountOptions(t);
   await m.submit('ab12'.repeat(10));
   assert.equal(m.saves().length, 0, '格式明显错误的密钥不应交给后台（后台会静默忽略或写入无效密钥）');
-  assert.match(m.$('#save-result').textContent, /浏览器配对码/); assert.equal(m.$('#save-result').dataset.error, 'true');
+  assert.match(m.$('#save-result').textContent, /请粘贴配对码/); assert.equal(m.$('#save-result').dataset.error, 'true');
   assert.equal(m.field('connectionCode').value, 'ab12'.repeat(10), '保留输入，方便用户补全');
 });
 
@@ -38,7 +38,7 @@ test('弹窗：配对码前后空白被去除并保持原始大小写，成功�
   const m = await mountOptions(t);
   await m.submit(`  ${goodToken}\n`);
   assert.equal(m.saves().length, 1); assert.equal(m.saves()[0].connectionCode, goodToken); assert.equal(m.saves()[0].serviceUrl,'http://127.0.0.1:17422');assert.equal('label' in m.saves()[0],false);assert.equal('enabled' in m.saves()[0],false,'高级设置不覆盖名称或控制开关');
-  assert.equal(m.field('connectionCode').value, ''); assert.match(m.$('#save-result').textContent, /已保存/); assert.match(m.$('#save-result').textContent, /连接设置/); assert.equal(m.$('#save-result').dataset.error, 'false');
+  assert.equal(m.field('connectionCode').value, ''); assert.match(m.$('#save-result').textContent, /已保存/); assert.equal(m.$('#save-result').dataset.error, 'false');
 });
 
 test('弹窗：不填密钥时保留现有配对，消息里不带 token 字段', async t => {
@@ -48,13 +48,13 @@ test('弹窗：不填密钥时保留现有配对，消息里不带 token 字段'
 });
 
 test('弹窗：后台返回 error 或没有保存时显示原因，不清空密钥输入', async t => {
-  let reply: unknown = { error: 'Error: 配置身份已变化或尚未确认' };
+  let reply: unknown = { error: 'Error: 身份已变化，请重新打开再试' };
   const m = await mountOptions(t, () => reply);
   await m.submit(goodToken);
-  assert.match(m.$('#save-result').textContent, /保存失败.*配置身份已变化/); assert.equal(m.$('#save-result').dataset.error, 'true'); assert.equal(m.field('connectionCode').value, goodToken);
+  assert.match(m.$('#save-result').textContent, /保存失败.*身份已变化/); assert.equal(m.$('#save-result').dataset.error, 'true'); assert.equal(m.field('connectionCode').value, goodToken);
   assert.doesNotMatch(m.$('#save-result').textContent, /Error:/, '后台序列化出来的 "Error: " 前缀不展示给用户');
   reply = { saved: false }; await m.submit(goodToken);
-  assert.match(m.$('#save-result').textContent, /保存失败.*设置未保存/);
+  assert.match(m.$('#save-result').textContent, /保存失败.*没回应/);
   reply = undefined; await m.submit(goodToken); assert.match(m.$('#save-result').textContent, /保存失败/, '后台没有响应同样显示失败');
 });
 
@@ -70,7 +70,7 @@ test('弹窗：重新提交时先清掉上一次的提示，成功后暂停/继�
   let fail = true; const m = await mountOptions(t, () => fail ? { error: '连接失败' } : { saved: true, profileId: profile.profileId });
   await m.submit(goodToken); assert.match(m.$('#save-result').textContent, /连接失败/);
   fail = false; await m.submit(goodToken); assert.doesNotMatch(m.$('#save-result').textContent, /连接失败/); assert.match(m.$('#save-result').textContent, /已保存/);
-  m.$('#pause-toggle').click(); await flush(); assert.equal(m.saves().at(-1).enabled, false, '暂停会发送 enabled:false');assert.equal(m.$('#control-result').textContent,'');assert.match(m.$('#status').textContent,/已暂停所有 Agent/);
+  m.$('#pause-toggle').click(); await flush(); assert.equal(m.saves().at(-1).enabled, false, '暂停会发送 enabled:false');assert.equal(m.$('#control-result').textContent,'');assert.match(m.$('#status').textContent,/已暂停/);
 });
 
 test('顶部改名独立保存，轮询不覆盖草稿，取消不改变设置',async t=>{
@@ -93,14 +93,14 @@ test('点击设置只调用一次服务通信，收到已验证登录地址后�
  m.chrome.tabs.query=async()=>[{id:1,windowId:2,url:'http://127.0.0.1:17422/#'+code},{id:3,windowId:4,url:'http://127.0.0.1:17422/#overview'}];m.chrome.tabs.update=async(id:number,options:unknown)=>tabs.push({id,options});m.chrome.windows.update=async()=>{};m.chrome.tabs.create=async()=>{throw Error('不应新开');};
  const click=new FakeEvent('click',true);m.$('#open-workbench').dispatchEvent(click);m.$('#open-workbench').click();await flush();assert.equal(click.defaultPrevented,true);assert.equal(calls.length,1);assert.deepEqual(calls[0],{type:'service.open',target:'overview'});assert.equal(tabs.length,0);
  await m.tick();assert.match(m.$('#settings-launch-message').textContent,/正在打开/);
- resolve({ok:true,authenticated:true,url:`http://127.0.0.1:17422/?target=overview#${code}`});await flush();assert.equal(tabs.length,1);assert.equal(tabs[0].id,3,'不复用仍在消费登录码的标签');assert.match(m.$('#settings-launch-message').textContent,/已打开当前服务的管理页/);
- await m.tick();assert.match(m.$('#settings-launch-message').textContent,/已打开当前服务的管理页/);assert.equal(m.$('#settings-launch-fallback').hidden,true);
+ resolve({ok:true,authenticated:true,url:`http://127.0.0.1:17422/?target=overview#${code}`});await flush();assert.equal(tabs.length,1);assert.equal(tabs[0].id,3,'不复用仍在消费登录码的标签');assert.match(m.$('#settings-launch-message').textContent,/已打开管理页/);
+ await m.tick();assert.match(m.$('#settings-launch-message').textContent,/已打开管理页/);assert.equal(m.$('#settings-launch-fallback').hidden,true);
 });
 
 test('缺少服务通信权限时不谎报成功，显式备用入口才打开原管理页',async t=>{
  const m=await mountOptions(t),tabs:any[]=[];m.chrome.tabs.query=async()=>[{id:7,windowId:2,url:'http://127.0.0.1:17422/#overview'}];m.chrome.tabs.update=async(id:number,options:unknown)=>tabs.push({id,options});m.chrome.windows.update=async()=>{};
- m.$('#open-workbench').click();await flush();assert.equal(tabs.length,0);assert.equal(m.$('#settings-launch-result').dataset.error,'true');assert.match(m.$('#settings-launch-message').textContent,/有效的管理入口/);assert.equal(m.$('#settings-launch-fallback').hidden,false);
- m.$('#settings-launch-fallback').click();await flush();assert.equal(tabs.length,1);assert.equal(tabs[0].options.url,'http://127.0.0.1:17422/#overview');assert.match(m.$('#settings-launch-message').textContent,/当前服务的登录页/);
+ m.$('#open-workbench').click();await flush();assert.equal(tabs.length,0);assert.equal(m.$('#settings-launch-result').dataset.error,'true');assert.match(m.$('#settings-launch-message').textContent,/有效入口/);assert.equal(m.$('#settings-launch-fallback').hidden,false);
+ m.$('#settings-launch-fallback').click();await flush();assert.equal(tabs.length,1);assert.equal(tabs[0].options.url,'http://127.0.0.1:17422/#overview');assert.match(m.$('#settings-launch-message').textContent,/已打开登录页/);
 });
 
 test('服务通信返回其他端口或错误目标时不打开，错误响应不透出敏感内容',async t=>{
@@ -109,7 +109,7 @@ test('服务通信返回其他端口或错误目标时不打开，错误响应�
  reply={ok:false,error:{code:'SETTINGS_UNAVAILABLE',message:secret}};m.$('#open-workbench').click();await flush();assert.equal(queried,0);assert.doesNotMatch(m.$('#settings-launch-message').textContent,new RegExp(secret));
 });
 
-const unpaired={status:{state:'unpaired',message:'请填写服务管理页生成的浏览器配对码。'}},lan='http://192.168.1.10:18445';
+const unpaired={status:{state:'unpaired',message:'请粘贴配对码。'}},lan='http://192.168.1.10:18445';
 const lanCode='sf-connect:'+Buffer.from(JSON.stringify({version:1,serviceUrl:lan,pairingId:profile.profileId,token:'ab12'.repeat(16)})).toString('base64url');
 
 test('没配对时只显示连接引导；下载包带来的地址预填好，光标直接在配对码上',async t=>{
@@ -135,8 +135,8 @@ test('只填 IP 和端口也能打开管理页：补全协议、先确认连得�
 test('公网域名补 HTTPS，协议写明时照用，不合法的地址说明原因且不探测',async t=>{
  const probed:string[]=[];const m=await mountOptions(t,undefined,{...unpaired,serviceKnown:false},async url=>{probed.push(url);return{};});m.chrome.tabs.query=async()=>[];m.chrome.tabs.create=async()=>{};
  m.$('#setup-address').value='saltedfish.example.com';m.$('#setup-open').click();await flush();assert.equal(probed.at(-1),'https://saltedfish.example.com/health');
- m.$('#setup-address').value='http://example.com';m.$('#setup-open').click();await flush();assert.match(m.$('#setup-open-result').textContent,/需要HTTPS/);assert.equal(m.$('#setup-open-result').dataset.error,'true');
- const count=probed.length;m.$('#setup-address').value='';m.$('#setup-open').click();await flush();assert.match(m.$('#setup-open-result').textContent,/请填写服务地址/);assert.equal(probed.length,count);
+ m.$('#setup-address').value='http://example.com';m.$('#setup-open').click();await flush();assert.match(m.$('#setup-open-result').textContent,/要用 HTTPS/);assert.equal(m.$('#setup-open-result').dataset.error,'true');
+ const count=probed.length;m.$('#setup-address').value='';m.$('#setup-open').click();await flush();assert.match(m.$('#setup-open-result').textContent,/请填服务地址/);assert.equal(probed.length,count);
 });
 
 test('地址连不上时就地提示，不保存也不打开标签页',async t=>{
@@ -158,11 +158,11 @@ test('带原身份的配对码交给后台判断：重装后没配对的扩展�
 });
 
 test('配对码有问题时留在引导里说明原因，保留输入',async t=>{
- const m=await mountOptions(t,()=>({error:'Error: 此配对属于另一浏览器，当前浏览器身份没有改变。'}),{...unpaired});
+ const m=await mountOptions(t,()=>({error:'Error: 这个配对码是给另一个浏览器的。'}),{...unpaired});
  const submit=async(value:string)=>{m.$('#setup-code').value=value;m.$('#setup-form').dispatchEvent(new FakeEvent('submit',true));await flush();};
  await submit('');assert.match(m.$('#setup-result').textContent,/请先粘贴配对码/);assert.equal(m.saves().length,0);
  await submit('abc');assert.match(m.$('#setup-result').textContent,/配对码/);assert.equal(m.saves().length,0);assert.equal(m.$('#setup-code').value,'abc');
- await submit(lanCode);assert.match(m.$('#setup-result').textContent,/另一浏览器/);assert.doesNotMatch(m.$('#setup-result').textContent,/^Error:/);assert.equal(m.$('#setup-code').value,lanCode);assert.equal(m.$('#setup').hidden,false);
+ await submit(lanCode);assert.match(m.$('#setup-result').textContent,/另一个浏览器/);assert.doesNotMatch(m.$('#setup-result').textContent,/^Error:/);assert.equal(m.$('#setup-code').value,lanCode);assert.equal(m.$('#setup').hidden,false);
 });
 
 test('已配对但服务连不上时，打开管理页就地提示，不给通往报错页的备用入口',async t=>{
@@ -184,7 +184,7 @@ test('有新版本：服务回滚到旧版本时不提示降级',async t=>{
 });
 
 test('有新版本：服务带的版本更新时显示版本和按钮',async t=>{
- const m=await mountOptions(t,undefined,newer,diskVersion('0.3.7') as any);await flush();assert.equal(m.$('#update-strip').hidden,false);assert.match(m.$('#update-title').textContent,/0\.3\.0-beta\.9/);assert.equal(m.$('#update-button').textContent,'去设置页更新','弹窗里的按钮只打开设置页，名字照实写');assert.match(m.$('#update-detail').textContent,/打开设置页，在那里点“更新”/);
+ const m=await mountOptions(t,undefined,newer,diskVersion('0.3.7') as any);await flush();assert.equal(m.$('#update-strip').hidden,false);assert.match(m.$('#update-title').textContent,/0\.3\.0-beta\.9/);assert.equal(m.$('#update-button').textContent,'去设置页更新','弹窗里的按钮只打开设置页，名字照实写');assert.match(m.$('#update-detail').textContent,/到设置页里更新/);
 });
 
 test('有新版本：工具栏弹窗里点更新只打开标签页，不在弹窗里走文件夹选择',async t=>{
@@ -204,7 +204,7 @@ test('有新版本：文件已经换过时不选文件夹，点重新加载直�
 test('后台一直不回话：5 秒后写明没有启动，点重新加载由页面自己重载；后来回了，按钮回到平常的用法',async t=>{
  const m=await mountOptions(t,()=>({restarting:true}),{...newer,silent:true},diskVersion('0.3.8') as any);let reloads=0;m.chrome.runtime.reload=()=>{reloads++;};
  mock.timers.tick(4900);await flush();assert.equal(m.$('#update-strip').hidden,true);
- mock.timers.tick(100);await flush();assert.equal(m.$('#update-strip').hidden,false);assert.equal(m.$('#update-title').textContent,'扩展的后台没有启动');assert.equal(m.$('#update-button').textContent,'重新加载');assert.equal(m.$('#update-button').disabled,false);
+ mock.timers.tick(100);await flush();assert.equal(m.$('#update-strip').hidden,false);assert.equal(m.$('#update-title').textContent,'扩展后台没启动');assert.equal(m.$('#update-button').textContent,'重新加载');assert.equal(m.$('#update-button').disabled,false);
  m.$('#update-button').click();await flush();mock.timers.tick(1500);await flush();assert.equal(reloads,1);assert.equal(restarts(m),0,'后台收不到消息，不能托它重载');
  m.state.silent=false;await m.tick();assert.match(m.$('#update-title').textContent,/有新版本/);
  m.$('#update-button').click();await flush();mock.timers.tick(1500);await flush();assert.equal(restarts(m),1);assert.equal(reloads,1);
@@ -212,7 +212,7 @@ test('后台一直不回话：5 秒后写明没有启动，点重新加载由页
 
 test('后台没回话的提示：一有回应就收起来，回的是出错也一样，按钮不会变成别的用法',async t=>{
  const m=await mountOptions(t,undefined,{silent:true});mock.timers.tick(5000);await flush();assert.equal(m.$('#update-strip').hidden,false);
- Object.assign(m.state,{silent:false,settings:undefined,error:'读不出设置'});await m.tick();assert.equal(m.$('#update-strip').hidden,true);assert.match(m.$('#status').textContent,/未能读取/);
+ Object.assign(m.state,{silent:false,settings:undefined,error:'读不出设置'});await m.tick();assert.equal(m.$('#update-strip').hidden,true);assert.match(m.$('#status').textContent,/读不到设置/);
 });
 
 test('后台回过话，到 5 秒也不说它没有启动',async t=>{
@@ -234,7 +234,7 @@ test('连接设置在打开管理页旁边，默认收起，点一下在原地�
 
 // 别的电脑：同一个浏览器再连几个服务。
 const away='http://192.168.1.20:18445',awayCode='sf-connect:'+Buffer.from(JSON.stringify({version:1,serviceUrl:away,pairingId:profile.profileId,token:'cd34'.repeat(16)})).toString('base64url');
-const link=(address:string,name:string,state:string,extra:Record<string,unknown>={})=>({address,name,primary:address===lan,status:{state,message:state==='offline'?'服务尚未连接，将自动重试。':''},canManage:false,...extra});
+const link=(address:string,name:string,state:string,extra:Record<string,unknown>={})=>({address,name,primary:address===lan,status:{state,message:state==='offline'?'连不上服务，自动重试中。':''},canManage:false,...extra});
 const paired={settings:{...profile,serviceUrl:lan},serviceKnown:true};
 
 test('别的电脑：旧后台不报服务列表时整块不显示',async t=>{
@@ -244,7 +244,7 @@ test('别的电脑：旧后台不报服务列表时整块不显示',async t=>{
 test('别的电脑：列表只放主服务以外的，连不上的写明原因',async t=>{
  const m=await mountOptions(t,undefined,{...paired,status:{state:'connected',message:'已连接服务'},services:[link(lan,'desk-pc','connected'),link(away,'lab-pc','offline')]});
  assert.equal(m.$('#more-services').hidden,false);const rows=m.dom.doc.querySelectorAll('.service-row');assert.equal(rows.length,1);
- assert.match(rows[0]!.textContent,/lab-pc/);assert.match(rows[0]!.textContent,/未连接/);assert.match(rows[0]!.textContent,/将自动重试/);assert.match(rows[0]!.textContent,/192\.168\.1\.20:18445/);assert.doesNotMatch(m.$('#service-list').textContent,/desk-pc/);
+ assert.match(rows[0]!.textContent,/lab-pc/);assert.match(rows[0]!.textContent,/未连接/);assert.match(rows[0]!.textContent,/自动重试中/);assert.match(rows[0]!.textContent,/192\.168\.1\.20:18445/);assert.doesNotMatch(m.$('#service-list').textContent,/desk-pc/);
 });
 
 test('别的电脑：粘贴配对码只发给 service.add，原来的连接不动；连上后说明是哪台，输入清空',async t=>{
@@ -258,8 +258,8 @@ test('别的电脑：粘贴配对码只发给 service.add，原来的连接不�
 });
 
 test('别的电脑：后台拒绝时说明原因，配对码留着；断开要点两下，管理页按那台的地址打开',async t=>{
- const removed:any[]=[],m=await mountOptions(t,message=>message.type==='service.add'?{error:'Error: 此配对属于另一浏览器，当前浏览器身份没有改变。'}:message.type==='service.open'?{ok:true,authenticated:false,url:away+'/#overview'}:message.type==='service.remove'?(removed.push(message),{removed:true}):undefined,{...paired,status:{state:'connected',message:'已连接服务'},services:[link(lan,'desk-pc','connected'),link(away,'lab-pc','connected')]});
- m.$('#service-code').value=awayCode;m.$('#service-form').dispatchEvent(new FakeEvent('submit',true));await flush();assert.match(m.$('#service-result').textContent,/^此配对属于另一浏览器/);assert.equal(m.$('#service-result').dataset.error,'true');assert.equal(m.$('#service-code').value,awayCode);
+ const removed:any[]=[],m=await mountOptions(t,message=>message.type==='service.add'?{error:'Error: 这个配对码是给另一个浏览器的。'}:message.type==='service.open'?{ok:true,authenticated:false,url:away+'/#overview'}:message.type==='service.remove'?(removed.push(message),{removed:true}):undefined,{...paired,status:{state:'connected',message:'已连接服务'},services:[link(lan,'desk-pc','connected'),link(away,'lab-pc','connected')]});
+ m.$('#service-code').value=awayCode;m.$('#service-form').dispatchEvent(new FakeEvent('submit',true));await flush();assert.match(m.$('#service-result').textContent,/^这个配对码是给另一个浏览器的/);assert.equal(m.$('#service-result').dataset.error,'true');assert.equal(m.$('#service-code').value,awayCode);
  const [manage,leave]=m.$('.service-row-actions').children as any[],opened:any[]=[];m.chrome.tabs.query=async()=>[];m.chrome.tabs.create=async(page:any)=>{opened.push(page);return{};};
  manage.click();await flush();assert.deepEqual(m.sent.filter(message=>message.type==='service.open'),[{type:'service.open',target:'overview',serviceUrl:away}]);assert.deepEqual(opened,[{url:away+'/#overview',active:true}]);
  leave.click();await flush();assert.deepEqual(removed,[],'第一下只要确认');assert.equal(leave.textContent,'确认断开');
@@ -274,7 +274,7 @@ test('连着几台时，标签组卡片写明会话在哪台电脑上',async t=>
 
 test('主服务没连上、别的电脑连着：浏览器仍是可用的，Agent 列表照常读，每个 Agent 写明在哪台',async t=>{
  const agent=(id:string,label:string,service:string)=>({id,label,service,readOnly:false,online:true,working:true,sessions:[{sessionId:'s-'+id,startedAt:'',lastSeenAt:'',working:true,operations:[]}]});
- const m=await mountOptions(t,message=>message.type==='service.summary'?{profileId:profile.profileId,agents:[agent('a','Claude Code','lab-pc')],groups:[],versions:{[away]:'0.0.1'},unread:['desk-pc']}:undefined,{...paired,status:{state:'offline',message:'服务尚未连接，将自动重试。'},services:[link(lan,'desk-pc','offline'),link(away,'lab-pc','connected')]});
- assert.match(m.$('#status').textContent,/可供 Agent 使用/);assert.equal(m.$('#status').dataset.state,'connected');assert.match(m.$('#service-connection-state').textContent,/未连接/);assert.match(m.$('#service-version').textContent,/将自动重试/);
- await flush();assert.match(m.$('#group-list').textContent,/Claude Code（lab-pc）/);assert.match(m.$('#group-list').textContent,/desk-pc 上的 Agent 暂时读不到/);
+ const m=await mountOptions(t,message=>message.type==='service.summary'?{profileId:profile.profileId,agents:[agent('a','Claude Code','lab-pc')],groups:[],versions:{[away]:'0.0.1'},unread:['desk-pc']}:undefined,{...paired,status:{state:'offline',message:'连不上服务，自动重试中。'},services:[link(lan,'desk-pc','offline'),link(away,'lab-pc','connected')]});
+ assert.match(m.$('#status').textContent,/可用 · 空闲/);assert.equal(m.$('#status').dataset.state,'connected');assert.match(m.$('#service-connection-state').textContent,/未连接/);assert.match(m.$('#service-version').textContent,/自动重试中/);
+ await flush();assert.match(m.$('#group-list').textContent,/Claude Code（lab-pc）/);assert.match(m.$('#group-list').textContent,/desk-pc 暂时读不到/);
 });

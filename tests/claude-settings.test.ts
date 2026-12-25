@@ -112,7 +112,7 @@ test('已有逐工具例外时在终端提示，其他信任说明不进终端',
   await mkdir(file('.claude'));
   await writeFile(file('.claude/settings.json'), '{"permissions":{"deny":["mcp__saltedfish__chrome_evaluate"]}}');
   const plan = await setup.preview('claude', { trust: 'service' });
-  assert.deepEqual(plan.highlights, ['保留已有的逐工具例外规则；这些工具仍按你原来的选择审批。']);
+  assert.deepEqual(plan.highlights, ['保留已有的逐工具例外规则。']);
 }));
 
 test('保留审批且没有旧规则时不碰设置文件', () => fixture(async (setup, file) => {

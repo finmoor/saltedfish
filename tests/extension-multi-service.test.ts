@@ -257,7 +257,7 @@ test('一个浏览器同时连两个服务', async t => {
 
   await t.test('同一台再粘一次配对码是换新配对，不多出一条；别的浏览器的配对码不收', async () => {
     const other = await code(away, { label: '别的', profileId: randomUUID() });
-    assert.match((await message({ type: 'service.add', connectionCode: other })).error, /另一浏览器/);
+    assert.match((await message({ type: 'service.add', connectionCode: other })).error, /另一个浏览器/);
     assert.match((await message({ type: 'service.add', connectionCode: 'nonsense' })).error, /配对码/);
     const before = (browser.local.settings as any).others[0].pairingId;
     for (const id of away.pairings.list().filter(item => item.profileId === profileId).map(item => item.id)) await fetch(`${addressOf(away)}/browser-pairings/${id}`, { method: 'DELETE', headers: { authorization: 'Bearer ' + away.config.token } });
@@ -301,7 +301,7 @@ test('一个浏览器同时连两个服务', async t => {
     assert.equal(browser.tabs.get(theirs.tabId)!.groupId, -1); assert.equal(browser.attached.has(theirs.tabId), false, '只有它用过的标签页断开调试');
     assert.equal(ok(await a.call('chrome_evaluate', { tabId: mine.tabId, expression: '5+5' })), 10); assert.equal(browser.tabs.get(mine.tabId)!.groupId, mine.group!.groupId);
     ok(await a.call('chrome_claim_tab', { tabId: theirs.tabId }));
-    assert.match((await message({ type: 'service.remove', serviceUrl: addressOf(home) })).error, /只连着这一个/);
+    assert.match((await message({ type: 'service.remove', serviceUrl: addressOf(home) })).error, /只剩这一个服务，不能断开/);
   });
 
   await t.test('断开最先配对的那个：剩下的顶上来，后面的设置照旧能用', async () => {

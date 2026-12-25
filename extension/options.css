@@ -30,7 +30,7 @@ label { display: block; font-size: 13px; margin: 14px 0 0; }
 input:not([type=checkbox]) { display: block; width: 100%; margin-top: 6px; padding: 9px 11px; border: 1px solid var(--line-strong); border-radius: 9px; background: #ffffff; font: inherit; color: var(--ink); }
 input[type=checkbox] { accent-color: var(--blue); width: 16px; height: 16px; margin: 1px 0 0; flex: none; }
 button:focus-visible, input:focus-visible, summary:focus-visible, a:focus-visible { outline: 2px solid var(--blue); outline-offset: 3px; }
-.hint, .field-help, .management-note, .privacy-note, .agent-help { color: var(--muted); font-size: 13px; line-height: 1.55; }
+.hint, .field-help, .agent-help { color: var(--muted); font-size: 13px; line-height: 1.55; }
 .field-help { margin: 6px 0 0; }
 .inline-feedback { font-size: 13px; color: #1626b8; margin: 8px 0 0; overflow-wrap: anywhere; }
 .inline-feedback:empty { display: none; }
@@ -78,7 +78,6 @@ a[aria-disabled=true] { opacity: .55; cursor: default; }
 #save-result:empty { display: none; }
 #save-result[data-error=true] { background: #fef0ee; color: #b42318; }
 .identity { font: 12.5px/1.6 var(--mono); color: var(--muted); overflow-wrap: anywhere; margin-top: 12px; }
-.management-note { display: none; }
 
 /* 别的电脑：同时连着的其他服务 */
 .more-services-head { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
@@ -163,7 +162,6 @@ a[aria-disabled=true] { opacity: .55; cursor: default; }
 details { margin: 14px var(--pad) 0; border-top: 1px solid var(--line); }
 summary { cursor: pointer; padding: 12px 0 4px; font-size: 13px; font-weight: 600; }
 details button { margin-top: 10px; }
-.privacy-note { margin: 10px var(--pad) 0; }
 
 /* 还没配对：三步 */
 #setup h1 { background: var(--blue); color: #ffffff; padding: 14px var(--pad) 18px; font: 900 24px/1.25 var(--cn); letter-spacing: -.3px; }

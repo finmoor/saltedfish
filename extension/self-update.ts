@@ -18,7 +18,7 @@ export const sha256=async(bytes:Uint8Array)=>hex(new Uint8Array(await crypto.sub
 
 // 服务的 ZIP 不压缩（src/zip.ts），这里只认这一种格式，其他一律拒绝。
 export function readPackage(bytes:Uint8Array){
-  const invalid=()=>new UpdateError('更新包格式不对，已停止，文件没有改动。'),view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength),end=bytes.length-22,decoder=new TextDecoder();
+  const invalid=()=>new UpdateError('更新包格式不对，文件没动。'),view=new DataView(bytes.buffer,bytes.byteOffset,bytes.byteLength),end=bytes.length-22,decoder=new TextDecoder();
   if(end<0||bytes.length>MAX_BYTES||view.getUint32(end,true)!==0x06054b50)throw invalid();
   const count=view.getUint16(end+10,true),files=new Map<string,Uint8Array>();let offset=view.getUint32(end+16,true);
   if(count>MAX_FILES)throw invalid();
@@ -34,11 +34,11 @@ export function readPackage(bytes:Uint8Array){
 }
 
 export function checkPackage(files:Map<string,Uint8Array>,offer:UpdateOffer,running:RunningManifest){
-  if(REQUIRED.some(name=>!files.has(name)))throw new UpdateError('更新包不完整，已停止，文件没有改动。');
+  if(REQUIRED.some(name=>!files.has(name)))throw new UpdateError('更新包不完整，文件没动。');
   let manifest:{name?:unknown;version?:unknown;manifest_version?:unknown};
-  try{manifest=JSON.parse(new TextDecoder().decode(files.get(MANIFEST)));}catch{throw new UpdateError('更新包格式不对，已停止，文件没有改动。');}
-  if(manifest.name!==running.name||manifest.manifest_version!==3||manifest.version!==offer.version)throw new UpdateError('更新包和服务说的版本对不上，已停止，文件没有改动。');
-  if(!isNewerVersion(offer.version,running.version))throw new UpdateError('服务带的扩展不比当前版本新，不用更新。');
+  try{manifest=JSON.parse(new TextDecoder().decode(files.get(MANIFEST)));}catch{throw new UpdateError('更新包格式不对，文件没动。');}
+  if(manifest.name!==running.name||manifest.manifest_version!==3||manifest.version!==offer.version)throw new UpdateError('更新包版本对不上，文件没动。');
+  if(!isNewerVersion(offer.version,running.version))throw new UpdateError('已是最新，不用更新。');
 }
 
 async function writeFile(folder:FileSystemDirectoryHandle,name:string,bytes:Uint8Array){
@@ -70,8 +70,8 @@ export async function applyPackage(folder:FileSystemDirectoryHandle,files:Map<st
       try{const original=previous.get(name);if(original)await writeFile(folder,name,original);else await folder.removeEntry(name).catch(reason=>{if((reason as Error).name!=='NotFoundError')throw reason;});}
       catch{stuck.push(name);}
     }
-    if(stuck.length)throw new UpdateError(`写入失败，${stuck.join('、')} 没能恢复。到管理页下载新的扩展包，覆盖这个文件夹，再到 chrome://extensions 重新加载。`);
-    throw new UpdateError(`写入失败，文件已恢复，扩展没有更新：${(error as Error).message}`);
+    if(stuck.length)throw new UpdateError(`写入失败，${stuck.join('、')} 没能恢复。请从管理页下载扩展包，覆盖这个文件夹，再重新加载。`);
+    throw new UpdateError(`写入失败，文件已恢复：${(error as Error).message}`);
   }
 }
 
@@ -91,7 +91,7 @@ export const folderStore:FolderStore={
 async function chooseFolder(folders:FolderStore){
   const saved=await folders.saved();
   if(saved){
-    if(await saved.requestPermission({mode:'readwrite'})!=='granted')throw new UpdateError('没有得到编辑文件的允许，扩展没有更新。');
+    if(await saved.requestPermission({mode:'readwrite'})!=='granted')throw new UpdateError('没有允许编辑，没有更新。');
     return saved;
   }
   return await (globalThis as unknown as {showDirectoryPicker(options:object):Promise<FolderHandle>}).showDirectoryPicker({mode:'readwrite',id:'saltedfish-extension',startIn:'downloads'});
@@ -101,7 +101,7 @@ async function chooseFolder(folders:FolderStore){
 // 按块读取、累计字节超过 MAX_BYTES 立即取消；Content-Length 只用来提前拒绝，不当作实际大小。
 export const DOWNLOAD_TIMEOUT_MS=60_000;
 export async function downloadPackage(url:string,fetcher:typeof fetch=fetch,timeoutMs=DOWNLOAD_TIMEOUT_MS){
-  const failed=()=>new UpdateError('下载更新包失败，文件没有改动。请确认服务能连上，再试一次。'),tooBig=()=>new UpdateError('更新包太大，已停止，文件没有改动。');
+  const failed=()=>new UpdateError('下载失败，文件没动，请重试。'),tooBig=()=>new UpdateError('更新包太大，文件没动。');
   const controller=new AbortController(),timer=setTimeout(()=>controller.abort(),timeoutMs);
   try{
     const response=await fetcher(url,{cache:'no-store',redirect:'error',signal:controller.signal}).catch(()=>undefined);
@@ -129,15 +129,15 @@ export async function updateExtension(folders:FolderStore=folderStore){
   catch(error){
     if((error as Error).name==='AbortError')return false;if(error instanceof UpdateError)throw error;
     // 点击只管 5 秒：电脑很忙时，读出记住的文件夹就过了这个时间，选择框和授权都弹不出来。
-    if((error as Error).name==='SecurityError')throw new UpdateError('电脑太忙，Chrome 没认刚才那次点击。再点一次“更新”。');
+    if((error as Error).name==='SecurityError')throw new UpdateError('Chrome 没认这次点击，再点一次“更新”。');
     throw new UpdateError(`打不开这个文件夹：${(error as Error).message}`,true);
   }
-  if(!await isLoadedFolder(folder).catch(()=>false)){await folders.forget();throw new UpdateError('这不是 Chrome 正在加载的扩展文件夹。点“查看文件夹位置”，看详情页的“加载来源”，再点更新选它。',true);}
+  if(!await isLoadedFolder(folder).catch(()=>false)){await folders.forget();throw new UpdateError('选错文件夹了。点“查看文件夹位置”，按“加载来源”重选。',true);}
   await folders.remember(folder);
   const offer=await chrome.runtime.sendMessage({type:'extension.update.offer'}) as UpdateOffer&{error?:string};
-  if(offer?.error||!offer?.sha256)throw new UpdateError(String(offer?.error||'拿不到更新信息，请稍后重试。').replace(/^Error:\s*/,''));
+  if(offer?.error||!offer?.sha256)throw new UpdateError(String(offer?.error||'拿不到更新信息，请重试。').replace(/^Error:\s*/,''));
   const bytes=await downloadPackage(offer.serviceUrl+'/download/extension.zip');
-  if(await sha256(bytes)!==offer.sha256)throw new UpdateError('更新包校验失败，已停止，文件没有改动。');
+  if(await sha256(bytes)!==offer.sha256)throw new UpdateError('校验失败，文件没动。');
   const files=readPackage(bytes);checkPackage(files,offer,chrome.runtime.getManifest());
   await applyPackage(folder,files);
   return true;

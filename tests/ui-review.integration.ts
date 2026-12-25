@@ -53,10 +53,10 @@ test('账号切换立即失效旧恢复入口；较旧 unknown 可筛选、分�
 test('恢复接入前配置同步失效卡片与概览；手动刷新检测，后台轮询不探测磁盘', async t => {
   const h = await harness(t), card = '.setup-card[data-client="codex"]';
   await h.nav('setup'); await h.page.click(card + ' .setup-preview'); await h.page.waitForSelector(card + ' .setup-result button'); await h.page.click(card + ' .setup-result button');
-  await h.page.waitForFunction(card=>document.querySelector(card+' .setup-result')!.textContent!.includes('接入已保存'),{},card);
+  await h.page.waitForFunction(card=>document.querySelector(card+' .setup-result')!.textContent!.includes('已接入，连接正常'),{},card);
   // 接入记录是保存后另发请求刷新的，等按钮出来再点。
   await h.page.$eval('#setup-history', e => { (e.parentElement as HTMLDetailsElement).open = true; }); await (await h.page.waitForSelector('#setup-history button'))!.click();
-  await h.page.waitForFunction(card => document.querySelector(card + ' .setup-badge')!.textContent === '尚未接入', { timeout: 3000 }, card);
+  await h.page.waitForFunction(card => document.querySelector(card + ' .setup-badge')!.textContent === '未接入', { timeout: 3000 }, card);
   await h.nav('overview'); assert.ok(!(await h.page.$eval('#journey-agent-state', e => e.textContent!)).includes('Codex'));
   let detections = 0; h.page.on('request', r => { if (new URL(r.url()).pathname === '/setup/clients') detections++; });
   await new Promise(resolve => setTimeout(resolve, 5300)); assert.equal(detections, 0);
@@ -80,7 +80,7 @@ test('任务详情增量更新保留焦点；modal 内错误与可访问名称�
   h.app.service.tasks.submit(h.profiles[0]!.id, 7, { name: '推进中任务', captureOnFailure: false, steps: [{ operation: 'page.action', args: { action: 'fill', selector: '#x', text: 'block' } }, { operation: 'page.action', args: { action: 'fill', selector: '#x', text: 'done' } }] }, adminPrincipal);
   await h.page.waitForSelector('.task-row'); await h.page.click('.task-row .row-actions button'); await h.page.waitForSelector('#task-detail[open]'); await h.page.focus('#task-detail-body .row-actions button');
   release(); await h.page.waitForFunction(() => document.querySelector('#task-detail-body')!.textContent!.includes('已完成 · 2 / 2'));
-  assert.equal(await h.page.evaluate(() => document.activeElement?.textContent), '刷新详情');
+  assert.equal(await h.page.evaluate(() => document.activeElement?.textContent), '刷新');
   await h.page.setRequestInterception(true); h.page.on('request', r => { const body = r.postData(); if (body && JSON.parse(body).name === 'chrome_focus_tab') void r.respond({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: false, error: { code: 'PROFILE_OFFLINE', message: '浏览器离线，无法定位测试窗口。' } }) }); else void r.continue(); });
   await h.page.click('#task-detail-body .row-actions button:nth-child(2)'); await h.page.waitForFunction(() => document.querySelector('#task-detail')!.textContent!.includes('浏览器离线'));
   const cdp = await h.page.createCDPSession(), ax = await cdp.send('Accessibility.getFullAXTree');
@@ -168,21 +168,21 @@ test('恢复请求和草稿预览迟到不能污染另一个任务，失效确�
     else void request.continue();
   });
   const waitHeld = async () => { for (let count = 0; count < 100 && !held; count++) await new Promise(resolve => setTimeout(resolve, 10)); assert.ok(held, 'expected deferred recovery request'); };
-  await h.nav('tasks'); await open(a.id, taskA.id, taskA.name); await click('核查后编辑剩余步骤'); await waitHeld();
+  await h.nav('tasks'); await open(a.id, taskA.id, taskA.name); await click('编辑剩余步骤'); await waitHeld();
   await h.page.click('#close-task-detail'); await open(b.id, taskB.id, taskB.name);
   holdTool = ''; await held!.continue(); await h.page.waitForNetworkIdle({ idleTime: 100 }); held = undefined;
   assert.equal(await h.page.$('#task-detail-body .recovery-editor'), null, 'late A recovery must not appear under B');
 
-  await h.page.click('#close-task-detail'); await open(a.id, taskA.id, taskA.name); await click('核查后编辑剩余步骤'); await h.page.waitForSelector('.recovery-editor');
+  await h.page.click('#close-task-detail'); await open(a.id, taskA.id, taskA.name); await click('编辑剩余步骤'); await h.page.waitForSelector('.recovery-editor');
   await h.page.click('.recovery-editor input[type=checkbox]');
   const staleConfirmation = await h.page.$('.recovery-editor > button'); assert.ok(staleConfirmation);
   await h.page.click('#close-task-detail'); await open(b.id, taskB.id, taskB.name);
   await staleConfirmation.evaluate(button => button.click()); await h.page.waitForNetworkIdle({ idleTime: 100 });
   assert.equal(recoveryWrites, 0); assert.equal(h.app.service.state.get(operation)!.acknowledgedAt, null);
 
-  await h.page.click('#close-task-detail'); await open(a.id, taskA.id, taskA.name); await click('核查后编辑剩余步骤'); await h.page.waitForSelector('.recovery-editor');
+  await h.page.click('#close-task-detail'); await open(a.id, taskA.id, taskA.name); await click('编辑剩余步骤'); await h.page.waitForSelector('.recovery-editor');
   await h.page.select('.recovery-editor select', '0'); await h.page.click('.recovery-editor input[type=checkbox]');
-  holdTool = 'chrome_workflow_preview'; await click('载入待编辑草稿'); await waitHeld();
+  holdTool = 'chrome_workflow_preview'; await click('载入草稿'); await waitHeld();
   await h.page.click('#close-task-detail'); await open(b.id, taskB.id, taskB.name);
   holdTool = ''; await held!.continue(); await h.page.waitForNetworkIdle({ idleTime: 100 });
   assert.equal(await h.page.$eval('#task-profile', e => (e as HTMLSelectElement).value), b.id);
@@ -254,7 +254,7 @@ test('操作记录空态、错误和真实行使用可读颜色，容器不重�
     assert.deepEqual(container, { empty: false, top: '0px', bottom: '0px' });
   };
   await h.nav('activity'); await h.page.select('#activity-profile', profile.id);
-  await h.page.waitForFunction(() => document.querySelector('#operations')!.textContent!.includes('没有待核查操作'));
+  await h.page.waitForFunction(() => document.querySelector('#operations')!.textContent!.includes('没有待核查的操作'));
   await readable('#operations > .empty');
   const operation = h.app.service.state.begin(profile.id, 7, 'contrast-fixture', '真实记录样式'); h.app.service.state.finish(operation, 'succeeded');
   await h.page.select('#activity-state', 'all'); await h.page.waitForSelector('#operations tbody td:nth-child(2) > div');
@@ -309,7 +309,7 @@ test('访问权限页的授权范围显示可辨认的名称：同名带短 ID�
 });
 
 // ui:2
-test('在操作记录末页核查完最后一条后回到最后有效页，不误报“没有待核查操作”', async t => {
+test('在操作记录末页核查完最后一条后回到最后有效页，不误报“没有待核查的操作”', async t => {
   const h = await harness(t, ['工作']), a = h.profiles[0]!; for (let i = 0; i < 31; i++) h.unknown(a.id, `待核查 ${i}`);
   await h.nav('activity'); await h.page.select('#activity-profile', a.id);
   await h.page.waitForFunction(() => document.querySelector('#activity-page')!.textContent === '31 条 · 第 1 页');
@@ -318,7 +318,7 @@ test('在操作记录末页核查完最后一条后回到最后有效页，不�
   await h.page.click('#operations [data-recover]'); await h.page.waitForSelector('#operation-recovery[open]'); await h.page.click('#operation-reviewed'); await h.page.click('#confirm-operation-recovery');
   await h.page.waitForFunction(() => document.querySelector('#activity-page')!.textContent === '30 条 · 第 1 页');
   assert.equal(await h.page.$$eval('#operations tbody tr', rows => rows.length), 30);
-  assert.ok(!(await h.page.$eval('#operations', e => e.textContent!)).includes('没有待核查操作'));
+  assert.ok(!(await h.page.$eval('#operations', e => e.textContent!)).includes('没有待核查的操作'));
   assert.equal(await h.page.$eval('#activity-prev', e => (e as HTMLButtonElement).disabled), true); assert.equal(await h.page.$eval('#activity-next', e => (e as HTMLButtonElement).disabled), true);
 });
 
@@ -347,7 +347,7 @@ test('任务详情里的“查看操作记录”回到待核查第 1 页，不�
   await h.nav('activity'); await h.page.select('#activity-state', 'all'); await h.page.select('#activity-profile', h.a.id);
   await h.page.waitForFunction(() => !document.querySelector<HTMLButtonElement>('#activity-next')!.disabled); await h.page.click('#activity-next');
   await h.page.waitForFunction(() => document.querySelector('#activity-page')!.textContent!.includes('第 2 页'));
-  await h.open(); await h.press('查看操作记录');
+  await h.open(); await h.press('操作记录');
   await h.page.waitForFunction(() => !document.querySelector<HTMLElement>('#activity')!.hidden && document.querySelector('#activity-page')!.textContent === '40 条 · 第 1 页');
   assert.equal(await h.page.$eval('#activity-state', e => (e as HTMLSelectElement).value), 'review'); assert.equal(await h.page.$eval('#activity-profile', e => (e as HTMLSelectElement).value), h.a.id);
   assert.equal(await h.page.$eval('#task-detail', e => (e as HTMLDialogElement).open), false);
@@ -360,7 +360,7 @@ test('任务详情里的“查看操作记录”读取失败时，错误出现�
     if (JSON.parse(request.postData() || '{}').name === 'chrome_operations') void request.respond({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: false, error: { code: 'FIXTURE_READ_FAILED', message: '操作记录暂时无法读取' } }) });
     else void request.continue();
   });
-  await h.press('查看操作记录');
+  await h.press('操作记录');
   await h.page.waitForFunction(() => document.querySelector('#status')!.textContent!.includes('操作记录暂时无法读取'));
   assert.equal(await h.page.$eval('#task-detail [data-feedback]', e => e.textContent), '', '已关闭的对话框里不能留下用户看不到的错误');
   assert.equal(await h.page.$eval('#task-detail', e => (e as HTMLDialogElement).open), false);
@@ -395,12 +395,12 @@ test('任务详情对话框的反馈：长对话框里底部按钮的提示仍�
   const press = (text: string) => h.page.$eval('#task-detail-body', (root, text) => [...root.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent!.includes(text))!.click(), text);
   const feedback = () => h.page.evaluate(() => { const node = document.querySelector<HTMLElement>('#task-detail [data-feedback]')!, style = getComputedStyle(node), box = document.querySelector('#task-detail')!.getBoundingClientRect(), rect = node.getBoundingClientRect(); return { text: node.textContent!, error: node.dataset.error, color: style.color, background: style.backgroundColor, visible: rect.height > 0 && rect.top >= box.top - 1 && rect.bottom <= box.bottom + 1 }; });
   await h.nav('tasks'); await h.page.select('#task-profile', a.id); await h.page.waitForSelector(row); await open();
-  await press('核查后编辑剩余步骤'); await h.page.waitForSelector('.recovery-editor');
+  await press('编辑剩余步骤'); await h.page.waitForSelector('.recovery-editor');
   await h.page.$eval('#task-detail', dialog => { dialog.scrollTop = dialog.scrollHeight; });
-  await press('解除已核查操作'); await h.page.waitForFunction(() => document.querySelector('#task-detail [data-feedback]')!.textContent!.includes('请先核查页面并勾选确认'));
+  await press('解除操作'); await h.page.waitForFunction(() => document.querySelector('#task-detail [data-feedback]')!.textContent!.includes('请先核对页面并勾选'));
   const failed = await feedback(); assert.equal(failed.error, 'true'); assert.equal(failed.visible, true, '对话框滚到底部点按钮，错误提示也必须在视野内');
   assert.ok(contrastRatio(failed.color, failed.background) >= 4.5, `错误提示对比度 ${contrastRatio(failed.color, failed.background).toFixed(2)}`);
-  await h.page.click('.recovery-editor input[type=checkbox]'); await press('解除已核查操作');
+  await h.page.click('.recovery-editor input[type=checkbox]'); await press('解除操作');
   await h.page.waitForFunction(() => document.querySelector('#task-detail [data-feedback]')!.textContent!.includes('已解除'));
   const done = await feedback(); assert.equal(done.error, 'false'); assert.equal(done.visible, true);
   assert.ok(contrastRatio(done.color, done.background) >= 4.5, `成功提示对比度 ${contrastRatio(done.color, done.background).toFixed(2)}`); assert.notEqual(done.background, failed.background, '成功与失败不能是同一种提示样式');
@@ -451,12 +451,12 @@ test('键盘打开任务详情和流程版本后，关闭对话框时焦点回�
 test('在流程版本里恢复旧版本会重建整个流程列表：关闭对话框时焦点回到重建后的同一个流程的“版本历史”，不会丢到页面上', async t => {
   const h = await taskHarness(t), tasks = h.app.service.tasks, daily = tasks.saveWorkflow(h.a.id, flowPlan('日报流程')) as { id: string; revision: string };
   tasks.saveWorkflow(h.a.id, { ...flowPlan('日报流程'), steps: [{ operation: 'page.action', args: { action: 'fill', selector: '#x', text: '第二版' } }] }, daily.id, daily.revision); tasks.saveWorkflow(h.a.id, flowPlan('周报流程'));
-  h.page.on('dialog', dialog => void dialog.accept()); // “恢复为新版本”先要 confirm
+  h.page.on('dialog', dialog => void dialog.accept()); // “恢复”先要 confirm
   await h.nav('tasks'); await h.page.select('#task-profile', h.a.id); await h.page.waitForFunction(() => document.querySelectorAll('#workflow-list .workflow').length === 2);
   await h.page.evaluate(`(() => { const button = ${historyButton('日报流程')}; window.__opener = button; button.focus(); })()`);
   await h.page.keyboard.press('Enter'); await h.page.waitForSelector('#workflow-history[open]');
   await h.page.waitForFunction(() => document.querySelector('#workflow-history-body')!.textContent!.includes('版本 2'));
-  await h.page.evaluate(() => [...document.querySelectorAll<HTMLButtonElement>('#workflow-history-body button')].find(button => button.textContent === '恢复为新版本')!.click());
+  await h.page.evaluate(() => [...document.querySelectorAll<HTMLButtonElement>('#workflow-history-body button')].find(button => button.textContent === '恢复')!.click());
   await h.page.waitForFunction(() => document.querySelector('#workflow-history-body')!.textContent!.includes('版本 3'));
   assert.equal(await h.page.evaluate('window.__opener.isConnected'), false, '前提：恢复后整个流程列表被重建，打开对话框的那个按钮已经脱离页面');
   await h.page.keyboard.press('Escape'); await dialogClosed(h, '#workflow-history');
@@ -499,16 +499,16 @@ test('切换账号立即丢弃上一个账号的任务和流程；标签页读�
   assert.equal(await h.page.$$eval('#workflow-list .workflow', cards => cards.length), 0, '也不能再显示上一个账号的流程卡片');
   await within(arrived, '切换账号后没有发出新账号的标签页读取'); await held!.respond({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: false, error: { code: 'FIXTURE_TABS_TIMEOUT', message: '标签页读取超时' } }) });
   await h.page.waitForFunction(() => document.querySelector('#status')!.textContent!.includes('标签页读取超时'));
-  await h.page.waitForFunction(() => document.querySelector('#task-list')!.textContent!.includes('还没有任务') && document.querySelector('#workflow-list')!.textContent!.includes('保存一个成功流程'));
+  await h.page.waitForFunction(() => document.querySelector('#task-list')!.textContent!.includes('还没有任务') && document.querySelector('#workflow-list')!.textContent!.includes('还没有流程'));
   assert.equal(await h.page.$eval('#task-profile', e => (e as HTMLSelectElement).value), b.id);
 });
 
 // ui:9
-test('连点“复制试用指令”后按钮文字仍会还原', async t => {
+test('连点“复制指令”后按钮文字仍会还原', async t => {
   const h = await harness(t, ['工作']);
   await h.page.waitForFunction(() => !document.querySelector<HTMLButtonElement>('#copy-example')!.disabled);
   await h.page.click('#copy-example'); await h.page.waitForFunction(() => document.querySelector('#copy-example')!.textContent === '已复制'); await h.page.click('#copy-example');
-  await h.page.waitForFunction(() => document.querySelector('#copy-example')!.textContent === '复制试用指令', { timeout: 5000 });
+  await h.page.waitForFunction(() => document.querySelector('#copy-example')!.textContent === '复制指令', { timeout: 5000 });
   assert.equal(await h.page.$eval('#copy-example', e => (e as HTMLButtonElement).disabled), false); assert.equal(typeof (await h.page.evaluate(() => (window as any).copied)), 'string');
 });
 
@@ -602,7 +602,7 @@ test('待核查提示：只有离线满 24 小时的配置多一个“放弃此�
   const ax = await cdp.send('Accessibility.getFullAXTree');
   assert.ok(ax.nodes.some(node => node.role?.value === 'dialog' && node.name?.value === '放弃这个浏览器配置'), '对话框有可访问名称');
   const shown = await h.page.$eval('#profile-abandon', dialog => ({ context: dialog.querySelector('#profile-abandon-context')!.textContent!, items: [...dialog.querySelectorAll('#profile-abandon-operations li')].map(item => item.textContent!) }));
-  for (const expected of ['旧配置', gone.id, '当前未连接', '待核查的操作：2 条']) assert.ok(shown.context.includes(expected), `对话框概况缺少“${expected}”：${shown.context}`);
+  for (const expected of ['旧配置', gone.id, '未连接', '待核查 2 条']) assert.ok(shown.context.includes(expected), `对话框概况缺少“${expected}”：${shown.context}`);
   assert.equal(shown.items.length, 2);
   assert.ok(shown.items.some(text => text.includes('chrome_evaluate') && text.includes('标签 7'))); assert.ok(shown.items.some(text => text.includes('chrome_new_tab') && text.includes('整个浏览器')));
 
@@ -630,7 +630,7 @@ test('预览之后记录数量变了：服务端拒绝并按最新记录重新�
   // 预览之后又来了一条待核查记录（例如别的客户端刚刚失败）：带着旧数量提交会被服务端拒绝。
   h.unknown(gone.id, '预览之后新增的待核查', 9);
   await h.page.type('#profile-abandon-count', '2'); await h.page.click('#confirm-profile-abandon');
-  await h.page.waitForFunction(() => document.querySelector('#profile-abandon [data-feedback]')!.textContent!.includes('现在是 3 条'), { timeout: 5000 });
+  await h.page.waitForFunction(() => document.querySelector('#profile-abandon [data-feedback]')!.textContent!.includes('现在 3 条'), { timeout: 5000 });
   assert.equal(h.app.service.state.protection().unknown, 4, '被拒绝的提交什么也没改');
   assert.equal(await dialogOpen(h, '#profile-abandon'), true, '对话框还开着');
   assert.equal(await h.page.$$eval('#profile-abandon-operations li', items => items.length), 3, '按最新的记录重新列出');
@@ -641,7 +641,7 @@ test('预览之后记录数量变了：服务端拒绝并按最新记录重新�
   await h.page.waitForFunction(() => document.querySelector('#status')!.textContent!.includes('已放弃'), { timeout: 5000 });
   assert.equal(await dialogOpen(h, '#profile-abandon'), false);
   const status = await h.page.$eval('#status', node => node.textContent!);
-  assert.ok(status.includes('已放弃「旧配置」：确认了 3 条待核查记录') && status.includes('没有连接浏览器，也没有重放任何操作'), status);
+  assert.ok(status.includes('已放弃「旧配置」：确认了 3 条待核查记录') && status.includes('已从列表移除'), status);
   assert.equal(h.app.service.state.protection().unknown, 1); assert.equal(h.app.service.state.knownProfiles().some(item => item.id === gone.id), false); assert.equal(h.app.service.state.knownProfiles().some(item => item.id === live.id), true);
   assert.equal(await h.page.$$eval('#protection-notice button.danger', nodes => nodes.length), 0);
   assert.equal(await h.page.$eval('#protection-notice', node => node.textContent!.includes('旧配置')), false, '提示区不再列出已放弃的配置');
@@ -666,7 +666,7 @@ test('放弃配置的提示、对话框和 50 条记录的列表：小字真实�
     });
     assert.ok(layout.page <= layout.width, `${width}px 页面横向溢出 ${layout.page} > ${layout.width}`);
     assert.ok(layout.left >= 0 && layout.right <= layout.width + 1, `${width}px 对话框超出视口 ${layout.left}–${layout.right}`);
-    assert.equal(layout.items, 50); assert.equal(layout.more, '仅列出最近 50 条，共 60 条。');
+    assert.equal(layout.items, 50); assert.equal(layout.more, '只列最近 50 条，共 60 条。');
     assert.ok(layout.full > layout.shown && layout.shown <= Math.min(layout.height * 0.4, 320) + 2, `${width}px 记录列表应限高并在列表里滚动：显示 ${layout.shown} / 全部 ${layout.full}`);
     assert.equal(layout.tab, 0, '可滚动的列表可以用键盘聚焦');
     const reach = await h.page.$eval('#confirm-profile-abandon', node => { node.scrollIntoView({ block: 'nearest' }); const box = node.getBoundingClientRect(); return { top: box.top, bottom: box.bottom, left: box.left, right: box.right, width: innerWidth, height: innerHeight }; });

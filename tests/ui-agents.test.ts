@@ -30,7 +30,7 @@ test('compact优先展示与peer一致的登记IP，所有原地址与登记说�
  assert.equal(card.querySelector('.agent-machine-address')!.textContent,'登记 IP：192.0.2.30');
  const details=card.querySelector('details.agent-machine-details')!;assert.equal(details.open,false);assert.equal(details.children[0]!.localName,'summary');
  for(const address of addresses)assert.ok(details.querySelector('.agent-machine-addresses')!.textContent.includes(address));
- assert.match(details.textContent,/连接来源 IP：192.0.2.30.*接入时登记.*不表示唯一 IP 或主网卡/);
+ assert.match(details.textContent,/连接来源 IP：192.0.2.30.*接入时登记.*不一定是唯一的/);
  assert.equal(details.querySelectorAll('button').length,0);assert.ok(details.dataset.sourceKey);
 });
 
@@ -119,7 +119,7 @@ test('权限拒绝清掉旧连接卡片，明确未知而不是显示全部离�
  const server=createServer({profiles:[profile(1,'个人')]});let denied=false;
  server.hooks['GET /agents']=()=>denied?{status:403,body:{error:{code:'FORBIDDEN',message:'此会话没有读取权限'}}}:{status:200,body:payload([agent(11,'A')])};
  const app=await mountApp(t,{server});await app.navigate('agents');assert.equal(app.$$('.agent-card').length,1);
- denied=true;app.click('#refresh-agents');await app.flush();assert.equal(app.$$('.agent-card').length,0);assert.match(app.text('#agent-list-status'),/没有读取权限/);assert.equal(app.text('#agents-total'),'—');
+ denied=true;app.click('#refresh-all');await app.flush();assert.equal(app.$$('.agent-card').length,0);assert.match(app.text('#agent-list-status'),/没有读取权限/);assert.equal(app.text('#agents-total'),'—');
 });
 
 test('扩展深链接打开新增引导并限定原浏览器；本机接入复用已有setup',async t=>{
@@ -168,13 +168,13 @@ test('管理页列出标签组，显示和释放都调对接口',async t=>{
 });
 
 test('Agent来源详情在刷新后保持展开和焦点',async t=>{
- const server=createServer();server.hooks['GET /agents']=()=>({status:200,body:payload([agent(12,'codex',{sources:[source()]})])});const app=await mountApp(t,{server});await app.navigate('agents');const details=app.$('.agent-machine-details');details.open=true;details.querySelector('summary')!.focus();app.click('#refresh-agents');await app.flush();assert.equal(app.$('.agent-machine-details').open,true);assert.equal(app.doc.activeElement.localName,'summary');
+ const server=createServer();server.hooks['GET /agents']=()=>({status:200,body:payload([agent(12,'codex',{sources:[source()]})])});const app=await mountApp(t,{server});await app.navigate('agents');const details=app.$('.agent-machine-details');details.open=true;details.querySelector('summary')!.focus();app.click('#refresh-all');await app.flush();assert.equal(app.$('.agent-machine-details').open,true);assert.equal(app.doc.activeElement.localName,'summary');
 });
 
 test('退出管理页关闭新增窗口并清除Agent信息，旧列表不能回填',async t=>{
  const server=createServer();let slow:ReturnType<typeof defer<any>>|undefined;
  server.hooks['GET /agents']=()=>slow?slow.promise:{status:200,body:payload([agent(1,'A')])};
- const app=await mountApp(t,{server});await app.navigate('agents');app.click('#add-agent');slow=defer();app.click('#refresh-agents');await app.flush();
+ const app=await mountApp(t,{server});await app.navigate('agents');app.click('#add-agent');slow=defer();app.click('#refresh-all');await app.flush();
  app.click('#lock-dashboard');await app.flush();slow.resolve({status:200,body:payload([agent(2,'迟到信息')])});await app.flush();
  assert.equal(app.$('#agent-add-dialog').open,false);assert.equal(app.text('#agent-list'),'');assert.equal(app.$('#workspace').hidden,true);
 });

@@ -45,15 +45,15 @@ test('待核查提示：只有离线且长期未见的配置才多一个“放�
   for (const [id, count] of [[live.id, 1], [old.id, 2], [recent.id, 1], [edge.id, 1], [ghost, 1]] as const) addPending(server, id, count);
   server.protection.profiles.push({ profileId: legacy, unknown: 1, running: 0 }); server.protection.unknown++; // 旧服务的汇总项：没有 online/label/lastSeen
   const app = await mountApp(t, { server });
-  assert.match(app.text('#overview-title'), /有操作需要先核查/);
+  assert.match(app.text('#overview-title'), /有操作待核查/);
   assert.deepEqual(labels(rowOf(app, '在线配置')), ['在线配置 · 核查 1 条']);
   assert.deepEqual(labels(rowOf(app, '旧配置')), ['旧配置 · 核查 2 条', '放弃此配置…']);
-  assert.match(rowOf(app, '旧配置').textContent, /未连接，最后在线 .+。扩展重装过或换了文件夹的，到“浏览器”里点“重新连接”接回后核查；这个 Chrome 配置已经不存在时，才放弃它的待核查记录/);
+  assert.match(rowOf(app, '旧配置').textContent, /未连接，最后在线 .+。扩展重装或换过文件夹的，到“浏览器”点“重新连接”再核查；这个 Chrome 配置已经删掉的，才放弃/);
   assert.deepEqual(labels(rowOf(app, '刚关掉的')), ['刚关掉的 · 核查 1 条'], '离线才 2 小时：很可能只是浏览器关了');
-  assert.match(rowOf(app, '刚关掉的').textContent, /未连接，最后在线 .+。请打开原来的 Chrome 继续连接后再核查；超过 24 小时没有出现，才可以放弃这个配置/);
+  assert.match(rowOf(app, '刚关掉的').textContent, /未连接，最后在线 .+。打开原来的 Chrome 再核查；扩展重装或换过文件夹的，到“浏览器”点“重新连接”。离线满 24 小时才能放弃/);
   assert.deepEqual(labels(rowOf(app, '超过一天')), ['超过一天 · 核查 1 条', '放弃此配置…'], '超过 24 小时即可放弃');
   assert.deepEqual(labels(rowOf(app, ghost)), [`${ghost} · 核查 1 条`, '放弃此配置…'], '服务端完全没有这个配置的记录：只能用 ID 称呼，也只能放弃');
-  assert.match(rowOf(app, ghost).textContent, /未连接，没有最后在线时间的记录/);
+  assert.match(rowOf(app, ghost).textContent, /未连接，没有在线记录/);
   assert.deepEqual(labels(rowOf(app, legacy)), [`${legacy} · 核查 1 条`], '旧服务没有 online：一律走原来的“解除保护”');
   assert.equal(previews(app).length, 0, '只是显示按钮，不会预先读取预览');
   // 读屏按按钮列表浏览时分得清是哪一个配置：可访问名称以可见文字开头，再带上账号名称
@@ -76,11 +76,11 @@ test('放弃离线配置：先 GET 预览并列出受影响的记录，数量二
   assert.equal(previews(app)[0]!.bearer, app.storedSession(), '和其他管理请求一样带管理页会话令牌');
   assert.equal(dialog.open, true); assert.equal(posts(app).length, 0, '预览阶段不改任何东西');
   const text = dialog.textContent;
-  assert.match(app.text('#profile-abandon-context'), /^旧配置\n配置 ID：/); assert.ok(text.includes(old.id)); assert.match(text, /当前未连接 · 最后在线 .+（3 天前）/); assert.match(text, /待核查的操作：2 条/);
+  assert.match(app.text('#profile-abandon-context'), /^旧配置\n配置 ID：/); assert.ok(text.includes(old.id)); assert.match(text, /未连接 · 最后在线 .+（3 天前）/); assert.match(text, /待核查 2 条/);
   assert.match(text, /chrome_evaluate/); assert.match(text, /标签 7/); assert.match(text, /COMMAND_TIMEOUT/); assert.match(text, /chrome_new_tab/); assert.match(text, /整个浏览器/); assert.match(text, /SERVICE_RESTARTED/); assert.match(text, /结果待确认/);
   assert.equal(app.$$('#profile-abandon-operations li').length, 2);
   assert.match(app.$$('#profile-abandon-operations li')[0]!.textContent, /chrome_new_tab/, '最新的在最前面');
-  assert.match(text, /不会连接浏览器，不会重放、撤销或重新执行任何操作/); assert.match(text, /只是暂时离线/);
+  assert.match(text, /不会连接浏览器，也不会重做或撤销操作/); assert.match(text, /暂时离线的，打开原来的 Chrome/);
   assert.match(app.text('#profile-abandon-count-text'), /（2）/);
   assert.equal(confirm.disabled, true, '没有输入数量前不能确认'); same(app.doc.activeElement, count, '焦点进入数量输入框');
   for (const wrong of ['', '1', '3', '22', '2x', '02', '二']) { typeText(count, wrong); assert.equal(confirm.disabled, true, `输入 ${JSON.stringify(wrong)} 不应放行`); }
@@ -90,7 +90,7 @@ test('放弃离线配置：先 GET 预览并列出受影响的记录，数量二
   assert.equal(posts(app)[0]!.bearer, app.storedSession());
   assert.equal(dialog.open, false); assert.equal(server.pending[old.id], undefined);
   assert.equal(app.$('#protection-notice').hidden, true); assert.doesNotMatch(app.text('#overview-title'), /核查/);
-  assert.match(app.text('#status'), /已放弃「旧配置」：确认了 2 条待核查记录，并把它从列表移除/); assert.match(app.text('#status'), /没有连接浏览器，也没有重放任何操作/); assert.equal(app.$('#status').dataset.error, 'false');
+  assert.match(app.text('#status'), /已放弃「旧配置」：确认了 2 条待核查记录，已从列表移除/); assert.equal(app.$('#status').dataset.error, 'false');
   assert.equal(app.$$('#overview-browsers .browser-summary').length, 1, '已放弃的配置从浏览器列表移除');
   assert.equal(feedback.textContent, '', '对话框里的反馈不残留');
   assert.equal(count.value, '', '数量输入不残留'); assert.equal(confirm.disabled, true);
@@ -113,8 +113,8 @@ test('预览之后又出现新的待核查记录：服务端拒绝（ABANDON_COU
   addPending(server, old.id, 1, { tool: 'chrome_batch', tabId: 9, errorCode: 'CONNECTION_LOST' });
   typeText(count, '2'); confirm.click(); await app.flush();
   assert.equal(posts(app).length, 1, '只提交了一次'); assert.equal(dialog.open, true); assert.equal(server.pending[old.id]!.length, 3, '什么都没确认');
-  assert.equal(feedback.dataset.error, 'true'); assert.match(feedback.textContent, /变化/); assert.match(feedback.textContent, /现在是 3 条/);
-  assert.match(app.text('#profile-abandon-context'), /待核查的操作：3 条/); assert.equal(app.$$('#profile-abandon-operations li').length, 3); assert.match(dialog.textContent, /chrome_batch/);
+  assert.equal(feedback.dataset.error, 'true'); assert.match(feedback.textContent, /已重新列出/); assert.match(feedback.textContent, /现在 3 条/);
+  assert.match(app.text('#profile-abandon-context'), /待核查 3 条/); assert.equal(app.$$('#profile-abandon-operations li').length, 3); assert.match(dialog.textContent, /chrome_batch/);
   assert.match(app.text('#profile-abandon-count-text'), /（3）/); assert.equal(count.value, ''); assert.equal(confirm.disabled, true, '必须按新数量重新确认');
   typeText(count, '2'); assert.equal(confirm.disabled, true, '旧数量不再放行'); typeText(count, '3'); assert.equal(confirm.disabled, false);
   confirm.click(); await app.flush();
@@ -125,8 +125,8 @@ test('确认前这个配置重新连上了：服务端拒绝（PROFILE_ONLINE）
   const { app, server, old, dialog, count, confirm, feedback } = await oldProfileScene(t);
   abandonButton(app, '旧配置').click(); await app.flush();
   old.online = true; typeText(count, '2'); confirm.click(); await app.flush();
-  assert.equal(dialog.open, true); assert.equal(feedback.dataset.error, 'true'); assert.match(feedback.textContent, /重新连接/); assert.match(feedback.textContent, /解除保护/);
-  assert.match(app.text('#profile-abandon-context'), /当前在线/); assert.equal(count.disabled, true); assert.equal(confirm.disabled, true);
+  assert.equal(dialog.open, true); assert.equal(feedback.dataset.error, 'true'); assert.match(feedback.textContent, /刚连上，不能放弃/); assert.match(feedback.textContent, /解除保护/);
+  assert.match(app.text('#profile-abandon-context'), /^旧配置\n配置 ID：.+\n在线 · /); assert.equal(count.disabled, true); assert.equal(confirm.disabled, true);
   assert.equal(server.pending[old.id]!.length, 2); assert.equal(posts(app).length, 1);
   typeText(count, '2'); assert.equal(confirm.disabled, true, '在线的配置不可能再被放行');
 });
@@ -134,8 +134,8 @@ test('确认前这个配置重新连上了：服务端拒绝（PROFILE_ONLINE）
 test('预览显示仍有运行中的操作：不能放弃，数量输入和确认都禁用，焦点落在“返回”', async t => {
   const { app, dialog, count, confirm, cancel, feedback } = await oldProfileScene(t, { setup: server => { addPending(server, uuid(2), 1, { state: 'running', tool: 'chrome_batch' }); } }); // uuid(2) 就是“旧配置”
   abandonButton(app, '旧配置').click(); await app.flush();
-  assert.equal(dialog.open, true); assert.match(feedback.textContent, /1 个操作仍在运行/); assert.equal(feedback.dataset.error, 'true');
-  assert.match(app.text('#profile-abandon-context'), /另有 1 个操作仍在运行/); assert.match(dialog.textContent, /进行中/);
+  assert.equal(dialog.open, true); assert.match(feedback.textContent, /1 个操作在运行/); assert.equal(feedback.dataset.error, 'true');
+  assert.match(app.text('#profile-abandon-context'), /另有 1 个在运行/); assert.match(dialog.textContent, /进行中/);
   assert.equal(count.disabled, true); assert.equal(confirm.disabled, true); same(app.doc.activeElement, cancel);
   typeText(count, '2'); assert.equal(confirm.disabled, true); confirm.click(); await app.flush(); assert.equal(posts(app).length, 0);
 });
@@ -249,7 +249,7 @@ test('对话框打开时退出管理页：对话框随之关闭，不留下可�
 test('记录很多时只列出最近 50 条并说明总数；数量确认仍按总数', async t => {
   const old = gone(2, '旧配置'), server = createServer({ profiles: [old] }); addPending(server, old.id, 60);
   const app = await mountApp(t, { server }); abandonButton(app, '旧配置').click(); await app.flush();
-  assert.equal(app.$$('#profile-abandon-operations li').length, 50); assert.equal(app.$('#profile-abandon-more').hidden, false); assert.match(app.text('#profile-abandon-more'), /仅列出最近 50 条，共 60 条/);
+  assert.equal(app.$$('#profile-abandon-operations li').length, 50); assert.equal(app.$('#profile-abandon-more').hidden, false); assert.match(app.text('#profile-abandon-more'), /只列最近 50 条，共 60 条/);
   assert.match(app.text('#profile-abandon-count-text'), /（60）/); typeText(app.$('#profile-abandon-count'), '50'); assert.equal(app.$('#confirm-profile-abandon').disabled, true);
   typeText(app.$('#profile-abandon-count'), '60'); assert.equal(app.$('#confirm-profile-abandon').disabled, false);
 });
@@ -293,9 +293,9 @@ test('活动页：离线且长期未见的配置显示说明和“放弃此配�
   const { app, old, live } = await oldProfileScene(t, { profiles: [recent], setup: server => { addPending(server, recent.id, 1); addPending(server, uuid(1), 1); } });
   await app.navigate('activity'); choose(app.$('#activity-profile'), old.id); await app.flush();
   assert.equal(app.$$('#operations tbody tr').length, 2);
-  const banner = app.$('#operations .offline-note'); assert.match(banner.textContent, /当前未连接/); assert.match(banner.textContent, /3 天前/); assert.match(banner.textContent, /已经不存在/); assert.deepEqual(labels(banner), ['放弃此配置…']);
+  const banner = app.$('#operations .offline-note'); assert.match(banner.textContent, /未连接/); assert.match(banner.textContent, /3 天前/); assert.match(banner.textContent, /已经删掉/); assert.deepEqual(labels(banner), ['放弃此配置…']);
   choose(app.$('#activity-profile'), recent.id); await app.flush();
-  assert.match(app.text('#operations .offline-note'), /当前未连接/); assert.match(app.text('#operations .offline-note'), /超过 24 小时/); assert.deepEqual(labels(app.$('#operations .offline-note')), []);
+  assert.match(app.text('#operations .offline-note'), /未连接/); assert.match(app.text('#operations .offline-note'), /离线满 24 小时才能放弃/); assert.deepEqual(labels(app.$('#operations .offline-note')), []);
   choose(app.$('#activity-profile'), live.id); await app.flush();
   assert.equal(app.$$('#operations .offline-note').length, 0); assert.equal(app.$$('#operations tbody tr').length, 1);
 });
@@ -303,7 +303,7 @@ test('活动页：离线且长期未见的配置显示说明和“放弃此配�
 test('活动页：离线配置没有待核查记录时不显示说明', async t => {
   const { app, old } = await oldProfileScene(t); await app.navigate('activity');
   app.server.pending[old.id] = []; choose(app.$('#activity-profile'), old.id); await app.flush();
-  assert.equal(app.$$('#operations .offline-note').length, 0); assert.match(app.text('#operations'), /没有待核查操作/);
+  assert.equal(app.$$('#operations .offline-note').length, 0); assert.match(app.text('#operations'), /没有待核查的操作/);
 });
 
 test('活动页的“放弃此配置…”：打开同一个对话框，取消后焦点回到这个按钮；成功后列表回到“选择浏览器”', async t => {
@@ -313,7 +313,7 @@ test('活动页的“放弃此配置…”：打开同一个对话框，取消�
   app.click('#cancel-profile-abandon'); await app.frame(); same(app.doc.activeElement, opener);
   opener.click(); await app.flush(); typeText(app.$('#profile-abandon-count'), '2'); app.click('#confirm-profile-abandon'); await app.flush();
   assert.equal(dialog.open, false); assert.equal(server.pending[old.id], undefined);
-  assert.equal(app.$('#activity-profile').value, '', '已放弃的配置不再出现在选择列表里'); assert.match(app.text('#operations'), /选择浏览器后查看操作记录/);
+  assert.equal(app.$('#activity-profile').value, '', '已放弃的配置不再出现在选择列表里'); assert.match(app.text('#operations'), /先选浏览器/);
   same(app.doc.activeElement, app.$('#activity-profile'), '按钮随列表消失：焦点落在账号选择框');
   assert.match(app.text('#status'), /已放弃「旧配置」/);
 });
@@ -322,7 +322,7 @@ test('逐条核查对话框：离线配置显示出路；确认被服务端按 P
   const { app, server, old } = await oldProfileScene(t); await app.navigate('activity'); choose(app.$('#activity-profile'), old.id); await app.flush();
   server.rpc.chrome_recover_operation = () => { throw Object.assign(new Error(`配置 ${old.id} 未连接，无法在原页面核查这条记录。……管理接口 POST /profiles/abandon，先 GET 同一路径预览）。`), { code: 'PROFILE_OFFLINE' }); };
   const row = app.$('#operations [data-recover]'); row.focus(); row.click(); await app.flush();
-  const hint = app.$('#operation-recovery-offline'); assert.equal(hint.hidden, false); assert.match(hint.textContent, /当前未连接/); assert.match(hint.textContent, /3 天前/); assert.equal(app.$('#abandon-from-recovery').hidden, false);
+  const hint = app.$('#operation-recovery-offline'); assert.equal(hint.hidden, false); assert.match(hint.textContent, /未连接/); assert.match(hint.textContent, /3 天前/); assert.equal(app.$('#abandon-from-recovery').hidden, false);
   app.click('#operation-reviewed'); app.click('#confirm-operation-recovery'); await app.flush();
   const feedback = app.$('#operation-recovery [data-feedback]'); assert.equal(feedback.dataset.error, 'true');
   assert.match(feedback.textContent, /打开原来的 Chrome/); assert.match(feedback.textContent, /放弃/); assert.doesNotMatch(feedback.textContent, /POST|\/profiles\/abandon/);
@@ -344,7 +344,7 @@ test('逐条核查对话框：刚离线的配置只提示先回到原 Chrome（�
   server.rpc.chrome_recover_operation = () => ({});
   const app = await mountApp(t, { server }); await app.navigate('activity');
   choose(app.$('#activity-profile'), recent.id); await app.flush(); app.click('#operations [data-recover]'); await app.flush();
-  assert.equal(app.$('#operation-recovery-offline').hidden, false); assert.match(app.text('#operation-recovery-offline'), /超过 24 小时/); assert.equal(app.$('#abandon-from-recovery').hidden, true);
+  assert.equal(app.$('#operation-recovery-offline').hidden, false); assert.match(app.text('#operation-recovery-offline'), /离线满 24 小时才能放弃/); assert.equal(app.$('#abandon-from-recovery').hidden, true);
   app.click('#cancel-operation-recovery'); await app.flush();
   choose(app.$('#activity-profile'), live.id); await app.flush(); app.click('#operations [data-recover]'); await app.flush();
   assert.equal(app.$('#operation-recovery-offline').hidden, true, '在线配置：原来的“解除保护”不变');
@@ -354,20 +354,20 @@ test('逐条核查对话框：刚离线的配置只提示先回到原 Chrome（�
 
 // ───────── 页脚与接入向导里的授权说明 ─────────
 // 这些说明必须和接入向导“一次信任”预览里的事实一致（src/client-setup.ts 的 notices）：任何一边改了口径，这里就会提醒另一边同步。
-const sharedClaims = ['只能使用授权给', '不再逐次确认', '服务管理页和扩展自身页面受保护', 'Agent 只能从服务所在的电脑连接', '路径由 Agent 自己的权限设置决定，SaltedFish 只拒绝它自己的数据目录和网络共享路径', '撤销只阻止之后的调用，已发出的操作不会撤回'];
+const sharedClaims = ['授权给它的浏览器', '不再逐次确认', '撤销只挡之后的调用，已发出的操作不收回'];
 test('页脚如实描述授权边界，并与接入向导预览使用同一套说法', async t => {
   const app = await mountApp(t, { server: createServer({ profiles: [online(1, '个人')] }) }), footer = app.text('footer'), preview = readFileSync(path.join(projectDir, 'src', 'client-setup.ts'), 'utf8');
   assert.doesNotMatch(footer, /仅能访问你授权的配置/, '旧页脚过于乐观');
   for (const claim of sharedClaims) { assert.ok(footer.includes(claim), `页脚缺少：${claim}`); assert.ok(preview.includes(claim), `接入向导预览里没有这句话了（页脚需要同步）：${claim}`); }
-  assert.match(footer, /浏览器保持你的登录状态/); assert.match(footer, /一次信任后/);
+  assert.match(footer, /用你的登录状态/);
 });
 
-test('接入向导卡片里的提示与预览口径一致，并指向预览里的完整说明', async t => {
+test('接入向导卡片里的提示与预览口径一致，并写明怎么撤销', async t => {
   const app = await mountApp(t, { server: createServer({ profiles: [online(1, '个人')] }) }); await app.navigate('setup');
   const hints = app.$$('.setup-card[data-client=codex] small').map(node => node.textContent).filter(text => text.includes('一次信任'));
   assert.equal(hints.length, 1); const hint = hints[0]!;
-  for (const claim of ['不再逐次确认', '撤销只阻止之后的调用，已发出的操作不会撤回']) assert.ok(hint.includes(claim), `提示缺少：${claim}`);
-  assert.match(hint, /默认覆盖全部已配对配置/); assert.match(hint, /预览接入/); assert.match(hint, /“客户端授权”/);
+  for (const claim of ['不再逐次确认', '含以后新增的工具']) assert.ok(hint.includes(claim), `提示缺少：${claim}`);
+  assert.match(hint, /默认可用所有浏览器/); assert.match(hint, /“访问权限”/);
   assert.doesNotMatch(hint, /信任后可读取和操作已授权的 Chrome/);
 });
 

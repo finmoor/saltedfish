@@ -29,7 +29,7 @@ test('命令行和服务版本不同时给出换版本的命令；服务端提�
 
 test('doctor 多查浏览器和 Agent 有没有连上，每条都给下一步', () => {
   const empty = statusText(report([running({ resources: { profiles: 0, agentSessions: 0 } })]), { doctor: true, now });
-  assert.match(empty, /要处理的：/); assert.match(empty, /没有浏览器连着：.*继续连接.*saltedfish dashboard/); assert.match(empty, /现在没有 Agent 连着：.*saltedfish connect/);
+  assert.match(empty, /要处理的：/); assert.match(empty, /没有浏览器连着：.*继续连接.*saltedfish dashboard/); assert.match(empty, /没有 Agent 连着：.*saltedfish connect/);
   assert.match(empty, /saltedfish doctor > saltedfish-status\.json$/);
   assert.match(statusText(report([running()]), { doctor: true, now }), /没发现问题。/);
   assert.match(statusText(report([{ role: 'local', state: 'crashed' }]), { doctor: true, now }), /服务没在运行：运行 saltedfish start/);

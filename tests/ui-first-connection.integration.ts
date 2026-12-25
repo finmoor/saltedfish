@@ -55,7 +55,7 @@ test('下载的扩展自带服务地址：装好后从扩展打开管理页、�
  await dashboard.screenshot({path:path.join(shots,'accounts-desktop.png')});
  const before=await dashboard.$eval('#pair-browser-label',e=>e.getBoundingClientRect().bottom);await dashboard.focus('#pair-browser-label');
  const nextLabel=await dashboard.$eval('#pair-browser-manage',e=>e.closest('label')!.getBoundingClientRect().top);assert.ok(nextLabel-before>=8,'焦点框不能压住下一项');
- const code=await generateCode(dashboard,'工作 Chrome');assert.match(await dashboard.$eval('#pairing-feedback',e=>e.textContent||''),/配对码已生成/);
+ const code=await generateCode(dashboard,'工作 Chrome');assert.match(await dashboard.$eval('#pairing-feedback',e=>e.textContent||''),/已生成，复制后粘贴到扩展/);
  await dashboard.screenshot({path:path.join(shots,'accounts-code.png'),fullPage:true});
  await dashboard.setViewport({width:400,height:844});assert.equal(await dashboard.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'手机宽度不横向滚动');await dashboard.screenshot({path:path.join(shots,'accounts-mobile.png'),fullPage:true});
 
@@ -94,7 +94,7 @@ test('扩展重装后身份变了：在离线卡片点重新连接，粘贴配�
 
  // 已配对的扩展不能被一个码换掉身份。
  const other=await f.pairings.create({label:'别人的',profileId:'87654321-4321-4321-8321-ba0987654321'});await options.bringToFront();await options.click('#settings-toggle');await options.type('input[name=connectionCode]',connectionCode(other));await options.$eval('input[name=connectionCode]',e=>(e as HTMLInputElement).form!.requestSubmit());
- await options.waitForFunction(()=>document.querySelector('#save-result')?.textContent?.includes('另一浏览器'));assert.match(await options.$eval('#identity',e=>e.textContent||''),new RegExp(profile.id));assert.deepEqual(errors,[]);
+ await options.waitForFunction(()=>document.querySelector('#save-result')?.textContent?.includes('另一个浏览器'));assert.match(await options.$eval('#identity',e=>e.textContent||''),new RegExp(profile.id));assert.deepEqual(errors,[]);
 });
 
 test('登录页：手敲 4 位登录码能登录；在已打开的页面粘贴登录链接也能登录，地址里不留登录码',{timeout:60000},async t=>{

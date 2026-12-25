@@ -46,7 +46,7 @@ try {
   await page.click('#confirm-operation-recovery');
   await page.waitForFunction(() => !document.querySelector<HTMLDialogElement>('#operation-recovery')!.open);
   await page.select('#activity-state', 'all');
-  await page.waitForFunction(() => document.querySelector('#operations')!.textContent!.includes('已确认结果'));
+  await page.waitForFunction(() => document.querySelector('#operations')!.textContent!.includes('已确认'));
   assert.ok(f.service.state.get(unknown)?.acknowledgedAt);
   await nav('access');await page.click('#clients .danger');
   await page.waitForFunction(() => document.querySelector('#clients')!.textContent!.includes('已撤销'));
@@ -56,9 +56,9 @@ try {
   await page.click('#save-workflow');
   await page.waitForSelector('#workflow-list input[data-parameter="日期"]');
   await page.type('#workflow-list input[data-parameter="日期"]', '2026-10-23-仅本次参数');
-  await clickText('#workflow-list', '预览本次步骤');
+  await clickText('#workflow-list', '预览');
   await page.waitForFunction(() => document.querySelector('#workflow-list .plan-preview')?.textContent?.includes('2026-10-23'));
-  await clickText('#workflow-list', '在选定标签页运行', false);
+  await clickText('#workflow-list', '运行', false);
   await page.waitForFunction(() => document.querySelector('#task-list')?.textContent?.includes('已完成'));
   const task = (f.service.state.tasks() as any[]).find(item => item.name === '控制台中文参数流程'); assert.equal(task.status, 'succeeded'); assert.ok(!JSON.stringify(task).includes('仅本次参数'));
   await page.click('#task-list .row-actions button:first-child');
@@ -75,8 +75,8 @@ try {
   await page.waitForFunction(() => document.querySelector('#editing-flow')!.textContent!.includes('已保存版本 2'));
   const edited = f.service.tasks.getWorkflow(profile.id, flow.id); assert.equal(edited.definition.steps[0]!.operation, 'page.evaluate'); assert.equal((edited.definition.steps[0]!.args as any).expression, scriptStep.args.expression); assert.equal(edited.definition.parameters[0]!.description, '选择报表日期');
   await clickText('#workflow-list', '编辑'); assert.equal(await page.$eval('.step-json', node => JSON.parse((node as HTMLTextAreaElement).value).args.expression), scriptStep.args.expression);
-  await clickText('#workflow-list', '版本历史'); await clickText('#workflow-history-body', '查看定义'); await page.waitForSelector('#workflow-history pre:not([hidden])');
-  await clickText('#workflow-history-body', '恢复为新版本'); await page.waitForFunction(() => document.querySelector('#workflow-history-body')!.textContent!.includes('版本 3'));
+  await clickText('#workflow-list', '版本历史'); await clickText('#workflow-history-body', '查看'); await page.waitForSelector('#workflow-history pre:not([hidden])');
+  await clickText('#workflow-history-body', '恢复'); await page.waitForFunction(() => document.querySelector('#workflow-history-body')!.textContent!.includes('版本 3'));
   assert.equal(f.service.tasks.getWorkflow(profile.id, flow.id).definition.steps.length, 1); await page.click('#close-workflow-history');
   await clickText('#workflow-list', '归档'); await page.select('#workflow-view', 'archived'); await page.waitForSelector('#workflow-list .workflow'); await clickText('#workflow-list', '恢复使用');
   await page.select('#workflow-view', 'active'); await page.waitForSelector('#workflow-list .workflow');
@@ -88,10 +88,10 @@ try {
   // 原任务改为合成失败状态，只验证恢复编辑流程，不执行恢复草稿。
   const failed = { ...task, status: 'failed', nextStep: 0, reason: 'ELEMENT_NOT_FOUND', steps: task.steps.map((step: any) => ({ ...step, state: 'failed' })), updatedAt: new Date().toISOString() };
   f.service.state.saveTask(failed);
-  await clickText('#task-list', '详情'); await clickText('#task-detail-body', '核查后编辑剩余步骤');
+  await clickText('#task-list', '详情'); await clickText('#task-detail-body', '编辑剩余步骤');
   await page.waitForSelector('.recovery-editor select');
   await page.select('.recovery-editor select', '0'); await page.click('.recovery-editor input[type=checkbox]'); await page.type('.recovery-editor input[data-parameter]', '新的参数');
-  await clickText('.recovery-editor', '载入待编辑草稿'); await page.waitForFunction(() => !document.querySelector<HTMLDialogElement>('#task-detail')!.open);
+  await clickText('.recovery-editor', '载入草稿'); await page.waitForFunction(() => !document.querySelector<HTMLDialogElement>('#task-detail')!.open);
   assert.equal(await page.$eval('#task-tab', node => (node as HTMLSelectElement).value), ''); assert.equal(await page.$eval('.step-value', node => (node as HTMLTextAreaElement).value), '新的参数'); assert.equal(f.service.state.tasks().length, 1);
   await clickText('#setup-clients .setup-card[data-client="claude"]', '预览接入');
   await page.waitForSelector('#setup-clients .setup-card[data-client="claude"] .setup-result button');
@@ -99,7 +99,7 @@ try {
   await page.waitForFunction(count => document.querySelector('#setup-clients .setup-card[data-client="claude"] .setup-result')!.textContent!.includes(`已验证 ${count}`), {}, toolDefinitions.length);
   const merged = JSON.parse(await readFile(path.join(setupHome.directory, '.claude.json'), 'utf8')); assert.equal(merged.keep, 'user-value'); assert.equal(merged.mcpServers['saltedfish'].command, process.execPath);
   assert.deepEqual(JSON.parse(await readFile(path.join(setupHome.directory, '.claude/settings.json'), 'utf8')).permissions.allow, ['mcp__saltedfish__*']);
-  await page.click('#setup > details > summary'); await clickText('#setup-history', '恢复接入前配置');
+  await page.click('#setup > details > summary'); await clickText('#setup-history', '恢复原配置');
   await page.waitForFunction(() => document.querySelector('#setup-history')!.textContent!.includes('已恢复'));
   assert.equal(await readFile(path.join(setupHome.directory, '.claude.json'), 'utf8'), originalConfig);
   await assert.rejects(readFile(path.join(setupHome.directory, '.claude/settings.json'), 'utf8'), { code: 'ENOENT' });

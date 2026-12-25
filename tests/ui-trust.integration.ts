@@ -30,9 +30,9 @@ test('安装入口定位接入页；明确一次信任、持久配置、撤销�
   const codexFile = path.join(home.directory, '.codex/config.toml'), ocFile = path.join(home.directory, '.config/opencode/opencode.json');
   assert.equal(parseCodex(await readFile(codexFile, 'utf8')).mcp_servers['saltedfish'].default_tools_approval_mode, 'approve');
   assert.equal(JSON.parse(await readFile(ocFile, 'utf8')).permissions.at(-1).effect, 'allow');
-  await page.select(`${codex} .setup-trust`, 'prompt'); await apply(codex, '撤销信任并保存');
+  await page.select(`${codex} .setup-trust`, 'prompt'); await apply(codex, '恢复审批并保存');
   assert.equal(parseCodex(await readFile(codexFile, 'utf8')).mcp_servers['saltedfish'].default_tools_approval_mode, 'prompt');
-  await page.select(`${opencode} .setup-trust`, 'prompt'); await apply(opencode, '撤销信任并保存');
+  await page.select(`${opencode} .setup-trust`, 'prompt'); await apply(opencode, '恢复审批并保存');
   assert.equal(JSON.parse(await readFile(ocFile, 'utf8')).permissions.at(-1).effect, 'ask');
   await page.select(`${codex} .setup-trust`, 'service'); await page.click(`${codex} > button`);
   await page.waitForSelector(`${codex} .setup-result button`); await page.select(`${codex} .setup-trust`, 'preserve');

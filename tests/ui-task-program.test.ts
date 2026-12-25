@@ -66,7 +66,7 @@ test('任务编辑器：带高级元数据的普通动作不能静默降为简�
 
 test('任务编辑器：新草稿重置执行上限，非法上限不提交；转入文件不被当成本机路径', t => {
   const h = mountEditor(t); h.editor.load(structuredClone(plan), null, online.id);
-  for (const value of ['', '0', '10001', '2.5']) { h.$('#task-max-executed-steps').value = value; assert.throws(() => h.editor.plan(), /1 到 10000/); }
+  for (const value of ['', '0', '10001', '2.5']) { h.$('#task-max-executed-steps').value = value; assert.throws(() => h.editor.plan(), /1–10000/); }
   h.editor.load({ ...plan, maxExecutedSteps: 3, steps: [{ operation: 'page.upload', args: { selector: '#file', transferIds: [uuid(8)] } }] }, null, online.id);
   assert.equal(h.$('#task-steps .step-action').value, 'advanced'); assert.deepEqual(h.editor.plan().steps[0]!.args.transferIds, [uuid(8)]);
   h.$('#new-task').click(); assert.equal(h.$('#task-max-executed-steps').value, '1000');
@@ -93,7 +93,7 @@ test('管理页流程编辑保存与参数预览保留执行上限和高级数�
   server.rpc.chrome_workflow_preview = () => ({ revision: 'r1', plan });
   server.rpc.chrome_workflow_save = (args: any) => { saved = args.definition; return { ...flow, version: 2, revision: 'r2', definition: args.definition }; };
   const app = await mountApp(t, { server }); await app.navigate('tasks'); choose(app.$('#task-profile'), online.id); await app.flush();
-  buttonByText(app.$('#workflow-list'), '预览本次步骤').click(); await app.flush();
+  buttonByText(app.$('#workflow-list'), '预览').click(); await app.flush();
   const preview = app.text('.plan-preview');
   for (const text of ['循环 最多 3 次', '判断条件 allowed truthy', '保存结果为 capture', '1 个结果绑定', '等待下载完成']) assert.ok(preview.includes(text), text);
   assert.ok(!preview.includes('undefined'));
@@ -111,8 +111,8 @@ test('管理页成功步骤结果：显示artifact引用，沿用已认证结果
   const app = await mountApp(t, { server }); await app.navigate('tasks'); choose(app.$('#task-profile'), online.id); await app.flush();
   buttonByText(app.$('#task-list'), '详情').click(); await app.flush();
   assert.ok(app.text('#task-detail-body').includes(png)); assert.ok(app.text('#task-detail-body').includes(json));
-  buttonByText(app.$('#task-detail-body'), '查看步骤截图').click(); await app.flush();
+  buttonByText(app.$('#task-detail-body'), '看截图').click(); await app.flush();
   const image = app.$('#task-detail-body .step-result img'); assert.equal(image.alt, '此步骤完成时的页面截图'); image.onload();
-  buttonByText(app.$('#task-detail-body'), '下载步骤结果').click(); await app.flush(); await app.tick(1000);
+  buttonByText(app.$('#task-detail-body'), '下载结果').click(); await app.flush(); await app.tick(1000);
   assert.deepEqual(server.log.filter(entry => entry.path.startsWith('/results/')).map(entry => [entry.path, entry.bearer]), [[`/results/${png}`, server.session], [`/results/${json}`, server.session]]);
 });

@@ -3,8 +3,7 @@
 /* ───────── 概览：状态句是蓝底上的海报标题，三步卡片压在蓝白交界上 ───────── */
 .primary-link { display: inline-flex; align-items: center; justify-content: center; gap: 10px; padding: 11px 20px; background: var(--blue); color: #ffffff; text-decoration: none; border-radius: 10px; font-weight: 700; }
 .primary-link:hover { background: var(--blue-hover); }
-main:has(> #overview:not([hidden])) > .topbar { background: var(--blue); border: 0; padding-top: 0; justify-content: flex-end; }
-main:has(> #overview:not([hidden])) #view-label { display: none; }
+main:has(> #overview:not([hidden])) > .topbar { background: var(--blue); border: 0; padding-top: 0; }
 main:has(> #overview:not([hidden])) #last-updated { color: var(--blue-soft); }
 main:has(> #overview:not([hidden])) > .topbar button { background: transparent; color: #ffffff; border-color: #8f9bf2; }
 main:has(> #overview:not([hidden])) > .topbar button:hover { background: #3445e6; }
@@ -52,7 +51,6 @@ main:has(> #overview:not([hidden])) > .topbar button:focus-visible { outline-col
 .browser-empty p { font-size: 14px; color: var(--muted); }
 .empty-symbol { display: inline-block; font-size: 26px; color: var(--blue); margin-bottom: 12px; }
 .usage-panel { padding: 24px 26px; background: var(--block); border-radius: 14px; }
-.usage-panel .eyebrow { font: 600 13px/1.5 var(--ui); letter-spacing: 0; color: var(--muted); }
 .usage-panel > p { font-size: 13px; line-height: 1.6; color: var(--muted); }
 .usage-panel label { margin-top: 16px; }
 .usage-panel select { width: 100%; }
@@ -126,7 +124,7 @@ main:has(> #overview:not([hidden])) > .topbar button:focus-visible { outline-col
 .agent-metrics strong { display: block; font: 700 46px/1 var(--display); font-stretch: 75%; color: var(--blue); }
 .agent-metrics > div:nth-child(2) strong { color: var(--orange-ink); }
 .agent-metrics span { display: block; margin-top: 8px; font-size: 13px; color: var(--muted); }
-.agent-toolbar { display: flex; justify-content: space-between; align-items: flex-end; gap: 16px; margin-bottom: 12px; }
+.agent-toolbar { display: flex; margin-bottom: 12px; }
 .agent-toolbar label { min-width: 240px; }
 .agents-notice { font-size: 13.5px; padding: 13px 16px; border-radius: 10px; background: #eef0ff; color: #1626b8; }
 .agents-notice:empty { display: none; }
@@ -187,7 +185,6 @@ main:has(> #overview:not([hidden])) > .topbar button:focus-visible { outline-col
 .agent-admin-actions button { font-size: 12.5px; padding: 6px 11px; }
 .agent-advanced { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; }
 #agent-list .agent-work { grid-column: 1 / -1; padding-left: 50px; }
-#agent-channel-note { margin: 12px 0 0; }
 .agent-legend { font-size: 13px; line-height: 1.7; color: var(--muted); margin: 12px 0 0; }
 
 /* ───────── 当前服务 ───────── */
@@ -228,7 +225,6 @@ main:has(> #overview:not([hidden])) > .topbar button:focus-visible { outline-col
 .auth-brand small { font: 700 27px/1 var(--display); font-stretch: 75%; text-transform: uppercase; letter-spacing: .4px; }
 .auth-local { margin-left: auto; font-size: 13px; color: var(--blue-soft); padding: 3px 11px; border: 1px solid #8f9bf2; border-radius: 999px; }
 .auth-body { max-width: 680px; margin: 44px auto 0; }
-.auth-body .eyebrow { font: 400 15px/1.5 var(--ui); letter-spacing: 0; color: var(--orange-soft); margin: 0 0 8px; }
 .auth-body h1 { font: 900 clamp(32px, 6vw, 52px)/1.15 var(--cn); letter-spacing: -.02em; margin: 0 0 14px; }
 #login-description { font-size: 15px; line-height: 1.75; color: var(--blue-soft); margin: 0; }
 .auth-target { font-size: 14px; color: #ffffff; margin: 12px 0 0; }
@@ -275,7 +271,6 @@ main:has(> #overview:not([hidden])) > .topbar button:focus-visible { outline-col
 #login-form { display: grid; gap: 12px; padding: 0 0 18px; }
 #login-form button { justify-self: start; }
 #token { width: 100%; min-height: 44px; font-family: var(--mono); }
-.auth-foot { font-size: 13px; line-height: 1.7; color: var(--blue-soft); margin: 20px 0 0; }
 .auth-screen > .auth-body > details > summary:focus-visible, #check-login-service:focus-visible { outline-color: #ffffff; }
 #manual-login > summary:focus-visible { outline-color: var(--focus); }
 
@@ -305,9 +300,7 @@ main:has(> #overview:not([hidden])) > .topbar button:focus-visible { outline-col
   .agent-metrics { gap: 10px; }
   .agent-metrics > div { padding: 12px 14px; }
   .agent-metrics strong { font-size: 36px; }
-  .agent-toolbar { align-items: stretch; gap: 10px; }
   .agent-toolbar label { min-width: 0; flex: 1; }
-  .agent-toolbar button { align-self: end; }
   #agent-list { padding: 2px 14px; }
   .agent-avatar { flex-basis: 32px; height: 32px; font-size: 16px; }
   .agent-identity { gap: 9px; }

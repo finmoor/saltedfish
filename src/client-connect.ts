@@ -21,7 +21,7 @@ export function connectSummary(plans: ConnectPlan[]) {
 }
 export function connectResult(results: ConnectResult[], keptApprovals = false) {
   const changed = results.filter(item => !item.unchanged), same = results.filter(item => item.unchanged), tools = results.find(item => item.verification)?.verification?.tools;
-  return [changed.length ? `已接入：${names(changed)}${tools ? `（${tools} 个工具）` : ''}${keptApprovals ? '，保留逐次确认' : ''}。已打开的会话要重连才生效。` : '', same.length ? `已是最新：${names(same)}。` : '', results.some(item => item.client === 'claude-desktop' && !item.unchanged) ? '现在可以打开 Claude Desktop（开着的话完全退出再开），在应用里确认工具审批。' : '', results.some(item => item.client === 'workbuddy') ? 'WorkBuddy 需在 MCP 设置中刷新并批准配置，再新开会话。' : ''].filter(Boolean).join('\n');
+  return [changed.length ? `已接入：${names(changed)}${tools ? `（${tools} 个工具）` : ''}${keptApprovals ? '，保留逐次确认' : ''}。已打开的会话要重连才生效。` : '', same.length ? `已是最新：${names(same)}。` : '', results.some(item => item.client === 'claude-desktop' && !item.unchanged) ? '现在打开 Claude Desktop（开着的先完全退出），在应用里确认审批。' : '', results.some(item => item.client === 'workbuddy') ? 'WorkBuddy 需在 MCP 设置中刷新并批准配置，再新开会话。' : ''].filter(Boolean).join('\n');
 }
 export function switchResult(command: 'upgrade' | 'rollback', active: { version: string; previous?: string | undefined }, clients: unknown[] | undefined, launcher?: string) {
   if (!clients) return `SaltedFish 已经是 ${active.version}，不用升级。`;

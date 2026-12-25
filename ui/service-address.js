@@ -12,10 +12,10 @@ export function privateAddress(host) {
   return a===10||a===172&&b>=16&&b<=31||a===192&&b===168;
 }
 export function serviceAddress(value) {
-  if(typeof value!=='string'||value.length>2048||/[\u0000-\u0020\u007f\\]/.test(value))throw new Error('服务地址格式无效。');
-  let url;try{url=new URL(value);}catch{throw new Error('服务地址格式无效。');}
-  if(url.username||url.password||url.search||url.hash||url.pathname!=='/')throw new Error('填写服务根地址，不要包含账号、路径或查询参数。');
-  if(url.protocol!=='https:'&&!(url.protocol==='http:'&&(loopbackAddress(url.hostname)||privateAddress(url.hostname))))throw new Error('HTTP仅支持本机回环或私网IP；其他地址需要HTTPS。');
+  if(typeof value!=='string'||value.length>2048||/[\u0000-\u0020\u007f\\]/.test(value))throw new Error('服务地址格式不对。');
+  let url;try{url=new URL(value);}catch{throw new Error('服务地址格式不对。');}
+  if(url.username||url.password||url.search||url.hash||url.pathname!=='/')throw new Error('服务地址只填到端口，不带账号、路径和参数。');
+  if(url.protocol!=='https:'&&!(url.protocol==='http:'&&(loopbackAddress(url.hostname)||privateAddress(url.hostname))))throw new Error('HTTP 只能用本机或内网 IP，其他地址要用 HTTPS。');
   return url.origin;
 }
 export function bridgeAddress(value) {
