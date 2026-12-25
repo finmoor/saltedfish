@@ -14,6 +14,7 @@ import {unregisterDesktopLaunch} from './desktop-registration.js';
 import {unregisterNativeSettings} from './native-settings-registration.js';
 import {controlText,statusText} from './status-text.js';
 import {servicePublicUrl} from './service-network.js';
+import {assertAddressHere,serverOptions} from './service-config.js';
 import {parseDesktopUrl} from './desktop-links.js';
 import { switchResult } from './client-connect.js';
 import { setupClients } from './client-types.js';
@@ -30,7 +31,7 @@ const help=`SaltedFish ${VERSION}
           [--clients ${setupClients.join(',')}] [--trust-browser | --keep-approvals]
           [--config FILE | --project DIR]
                                  Linux 首次安装默认监听默认路由的内网 IP，端口 18445，HTTP 不加密；Windows、macOS 默认只监听本机
-                                 --local 只监听本机；--host 给私网 IP 时自动生成地址；公网地址需要证书
+                                 --local 只监听本机；--host 给私网 IP 时自动生成地址，已有安装沿用端口；公网地址需要证书
                                  --no-connect 跳过接入本机 Agent；不指定 --clients 时只接入检测到的 Agent
                                  --autostart 开启开机自动启动；不写时终端里会问
   start | stop [--force] | restart [--force] | status | logs [--lines 100]
@@ -85,6 +86,7 @@ async function initialize(home:string){
   else await saveActive(home,{product:'saltedfish-npm',version:manifest.version,stateVersion:manifest.stateVersion});
 }
 async function setupLocal(home:string,port?:string,noStart=false,networkArgs:string[]=[]){
+  if(networkArgs.length)await assertAddressHere(serverOptions(networkArgs)['--host']!);
   const file=path.join(dataPath(home,'local'),'config.json');
   if(port){const n=Number(port);if(!Number.isInteger(n)||n<1024||n>65535)throw new Error('端口需要 1024–65535。');if(await exists(file)&&(await readJson(file)).port!==n)throw new Error('已有安装使用不同端口，未修改配置。');}
   let chosen=Number(port||17422);

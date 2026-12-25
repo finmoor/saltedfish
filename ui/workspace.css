@@ -102,12 +102,14 @@ main:has(> #overview:not([hidden])) > .topbar button:focus-visible { outline-col
 .pair-option h4 { font-size: 14px; margin: 0 0 4px; }
 .pair-option p { margin: 0 0 8px; }
 .pair-option .copy-field { margin-top: 8px; }
+.pair-option .copy-field + p { margin-top: 8px; }
 .pair-form { display: grid; gap: 18px; max-width: 420px; margin-top: 10px; }
 .pair-form > label :is(input, select) { width: 100%; }
 .pair-form .check { padding: 0; }
 .pair-form .check + p { margin: 6px 0 0 24px; }
 .pair-form > button { justify-self: start; }
 #browser-pairing-created { max-width: 420px; margin-top: 18px; }
+#pairing-local-only { margin: 8px 0 0; }
 #browser-pairing-created button { margin-top: 10px; }
 .pair-records-title { font-size: 15px; margin: 24px 0 0; }
 .pair-records-title:has(+ #browser-pairings:empty) { display: none; }

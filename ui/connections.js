@@ -1,5 +1,5 @@
 import {copyText} from './workspace.js';
-import {serviceTransportLabel} from './service-address.js';
+import {serviceTransportLabel,loopbackAddress} from './service-address.js';
 const $=selector=>document.querySelector(selector);
 export function initializeConnections({request,el,button,run,status,getProfiles}){
   let generation=0,code='',listKey='',pending,created;
@@ -18,5 +18,13 @@ export function initializeConnections({request,el,button,run,status,getProfiles}
   function reconnectPanel(profile){if(pending?.profileId!==profile.id)return;if(profile.online){pending=undefined;return;}const panel=el('div',undefined,'reconnect-panel'),field=el('textarea');field.readOnly=true;field.rows=3;field.value=pending.code;field.setAttribute('aria-label','配对码');panel.append(el('p','粘贴到这个 Chrome 的扩展，点“连接”。原来的配对已作废。'),field,button('复制配对码',node=>copyText(field.value,node)));return panel;}
   $('#create-browser-pairing').onclick=event=>void run(event.currentTarget,async()=>{const label=$('#pair-browser-label').value.trim();if(!label||label.length>100)throw new Error('名称要 1–100 个字符。');const data=await request('/browser-pairings','POST',{label,canManage:$('#pair-browser-manage').checked});code=data.connectionCode;created={id:data.pairingId,label};$('#browser-connection-code').value=code;$('#browser-pairing-created').hidden=false;$('#copy-browser-pairing').disabled=false;$('#pairing-feedback').textContent='已生成，复制后粘贴到扩展。';await refresh();});
   $('#copy-browser-pairing').onclick=event=>void run(event.currentTarget,()=>copyText(code,event.currentTarget),()=>!!code);
-  return{refresh,reconnect,reconnectPanel,update(data){$('#connected-service-url').textContent=data.serviceUrl||location.origin;$('#connected-service-machine').textContent=data.serviceMachine||'未提供';$('#connected-service-version').textContent=data.version;$('#connected-service-transport').textContent=serviceTransportLabel(data.serviceUrl||location.origin);$('#helper-host-note').textContent='只改 '+(data.serviceMachine||'服务这台电脑')+' 上的客户端，Chrome 扩展不用这一步。';},reset(){generation++;code='';listKey='';pending=undefined;created=undefined;$('#browser-connection-code').value='';$('#browser-pairing-created').hidden=true;$('#browser-pairings').replaceChildren();}};
+  $('#copy-lan-command').onclick=event=>void run(event.currentTarget,()=>copyText($('#lan-command').textContent,event.currentTarget));
+  // 别的电脑上的 Chrome 连不上时，写明原因和改监听的命令；只监听本机的，配对码也只有本机能用。
+  function showReach(data){
+    const local=loopbackAddress(new URL(data.serviceUrl||location.origin).hostname);
+    $('#lan-setup').hidden=!local&&!data.lanDown;$('#pairing-local-only').hidden=!local;
+    $('#lan-reason').textContent=(local?'服务只监听本机':'服务监听的内网 IP 不在了')+'，先在服务这台电脑运行：';
+    $('#lan-command').textContent=`saltedfish install --host ${data.lanAddress||'<内网 IP>'} --no-connect`;
+  }
+  return{refresh,reconnect,reconnectPanel,update(data){showReach(data);$('#connected-service-url').textContent=data.serviceUrl||location.origin;$('#connected-service-machine').textContent=data.serviceMachine||'未提供';$('#connected-service-version').textContent=data.version;$('#connected-service-transport').textContent=serviceTransportLabel(data.serviceUrl||location.origin);$('#helper-host-note').textContent='只改 '+(data.serviceMachine||'服务这台电脑')+' 上的客户端，Chrome 扩展不用这一步。';},reset(){generation++;code='';listKey='';pending=undefined;created=undefined;$('#browser-connection-code').value='';$('#browser-pairing-created').hidden=true;$('#browser-pairings').replaceChildren();}};
 }

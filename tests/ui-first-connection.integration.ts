@@ -53,8 +53,9 @@ test('下载的扩展自带服务地址：装好后从扩展打开管理页、�
  await dashboard.waitForSelector('#accounts:not([hidden])');await dashboard.setViewport({width:1440,height:1000});
  assert.equal(await visible(dashboard,'.pair-records-title'),false,'没有记录时不显示空标题');
  await dashboard.screenshot({path:path.join(shots,'accounts-desktop.png')});
- const before=await dashboard.$eval('#pair-browser-label',e=>e.getBoundingClientRect().bottom);await dashboard.focus('#pair-browser-label');
- const nextLabel=await dashboard.$eval('#pair-browser-manage',e=>e.closest('label')!.getBoundingClientRect().top);assert.ok(nextLabel-before>=8,'焦点框不能压住下一项');
+ await dashboard.focus('#pair-browser-label');// 聚焦可能带着页面滚动，两个位置要一起量。
+ const gap=await dashboard.evaluate(()=>document.querySelector('#pair-browser-manage')!.closest('label')!.getBoundingClientRect().top-document.querySelector('#pair-browser-label')!.getBoundingClientRect().bottom);assert.ok(gap>=8,'焦点框不能压住下一项');
+ assert.equal(await visible(dashboard,'#lan-setup'),true,'只监听本机时给出改监听的命令');assert.match(await dashboard.$eval('#lan-command',e=>e.textContent||''),/^saltedfish install --host \S+.* --no-connect$/);
  const code=await generateCode(dashboard,'工作 Chrome');assert.match(await dashboard.$eval('#pairing-feedback',e=>e.textContent||''),/已生成，复制后粘贴到扩展/);
  await dashboard.screenshot({path:path.join(shots,'accounts-code.png'),fullPage:true});
  await dashboard.setViewport({width:400,height:844});assert.equal(await dashboard.evaluate(()=>document.documentElement.scrollWidth<=innerWidth),true,'手机宽度不横向滚动');await dashboard.screenshot({path:path.join(shots,'accounts-mobile.png'),fullPage:true});

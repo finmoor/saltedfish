@@ -33,7 +33,9 @@ saltedfish dashboard
 
 Windows 和 macOS 默认只监听本机。Linux 首次安装时监听默认路由的内网 IP、端口 18445，并打印服务地址；别的电脑上的 Chrome 扩展连这个地址，这台电脑上的 Agent 也用它（连自己的内网 IP 算本机）。这种模式下 HTTP/WS 不加密，只在信任的内网使用；探测到公网地址时拒绝。
 
-多网卡时用 `--host 192.168.1.10` 指定内网 IP，`--port` 换端口，只在本机用加 `--local`。
+Windows、macOS 要给别的电脑上的 Chrome 用：`saltedfish install --host 192.168.1.10 --no-connect`，IP 换成这台电脑的，本机的连接不受影响。
+
+多网卡时也用 `--host` 指定内网 IP，首次安装可用 `--port` 换端口，只在本机用加 `--local`。
 
 需要 HTTPS 时用浏览器信任的证书：
 

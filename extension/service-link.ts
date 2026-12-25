@@ -1,9 +1,10 @@
 import { BridgeHandshake } from './bridge-auth';
 import { EXTENSION_REQUIRES_SERVER, type JsonObject, type WireCommand } from '../src/shared';
-import { bridgeAddress } from '../src/service-address';
+import { bridgeAddress, serviceAddress } from '../src/service-address';
 
 export interface LinkStatus { state: string; message: string }
-export interface ServiceInfo { serviceId?: string; machine?: string; canManage: boolean; extensionRelease?: { version: string; versionName: string } }
+/** addresses 是在这个浏览器里打得开它的地址：监听内网 IP 的服务，在它自己那台电脑上用 127.0.0.1 也打得开。 */
+export interface ServiceInfo { serviceId?: string; machine?: string; addresses?: string[]; canManage: boolean; extensionRelease?: { version: string; versionName: string } }
 export interface LinkCredentials { token: string; pairingId?: string; managerToken?: string }
 /** 一条命令的来路：结果只回给派来它的那次连接，断线重连后不会发到新连接上。 */
 export interface LinkCall { reply(frame: JsonObject): void; live(): boolean }
@@ -16,6 +17,19 @@ export interface LinkHost {
 }
 
 const HANDSHAKE_MS = 8000, HEARTBEAT_MS = 20000, RETRY_MIN_MS = 1000, RETRY_MAX_MS = 30000;
+
+/** 这个地址上的服务认不认这份配对。握手走到服务证明自己为止：不发身份，也不在服务上登记。 */
+export function recognizes(serviceUrl: string, token: string, pairingId: string): Promise<'yes' | 'no' | 'unreachable'> {
+  return new Promise(resolve => {
+    const socket = new WebSocket(bridgeAddress(serviceUrl)), bridge = new BridgeHandshake(token, { id: '', instanceId: '' }, undefined, pairingId);
+    const done = (answer: 'yes' | 'no' | 'unreachable') => { clearTimeout(timer); resolve(answer); socket.close(); };
+    const timer = setTimeout(() => done('unreachable'), HANDSHAKE_MS);
+    socket.onopen = () => socket.send(bridge.hello());
+    socket.onmessage = event => { void (async () => done((await bridge.receive(JSON.parse(String(event.data)))).kind === 'send' ? 'yes' : 'no'))().catch(() => done('no')); };
+    socket.onerror = () => { /* 紧接着就是 close。 */ };
+    socket.onclose = () => done('unreachable');
+  });
+}
 
 /** 到一个服务的连接：握手、心跳、断线重连。一个浏览器可以同时连几个服务，每条连接各管各的，互不影响。 */
 export class ServiceLink {
@@ -60,7 +74,8 @@ export class ServiceLink {
         if (this.socket !== current) return;
         if (this.ready) this.lostAt = Date.now();
         this.socket = undefined; this.bridge = undefined; this.compatible = false;
-        this.service = { canManage: false, ...(this.service.machine ? { machine: this.service.machine } : {}) };
+        const { machine, addresses } = this.service;
+        this.service = { canManage: false, ...(machine ? { machine } : {}), ...(addresses ? { addresses } : {}) };
         this.clearTimers();
         if (this.status.state !== 'error') this.status = { state: 'offline', message: '连不上服务，自动重试中。' };
         this.host.disconnected(this);
@@ -111,6 +126,7 @@ export class ServiceLink {
       ...(typeof frame.serviceId === 'string' ? { serviceId: frame.serviceId } : {}),
       // 0.3.38 起服务报自己的机器名：连着几台电脑时，界面和报错里用它，不用让人认 IP。
       ...(typeof frame.serviceMachine === 'string' && frame.serviceMachine ? { machine: frame.serviceMachine.slice(0, 64) } : {}),
+      addresses: [frame.serviceUrl, ...(frame.sameMachine === true && Array.isArray(frame.adminOrigins) ? frame.adminOrigins : [])].flatMap(item => { try { return [serviceAddress(item)]; } catch { return []; } }),
       ...(typeof release?.version === 'string' && typeof release.versionName === 'string' ? { extensionRelease: { version: release.version, versionName: release.versionName } } : {}),
     };
     this.status = this.compatible ? { state: 'connected', message: '已连接服务' } : { state: 'error', message: '版本不兼容，请把服务和扩展更新到同一版本。' };

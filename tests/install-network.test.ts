@@ -21,6 +21,14 @@ test('--host 给私网 IP 时，地址和明文开关由 host 推出', async () 
   assert.deepEqual((await resolveInstallNetwork(options({ host: '10.0.0.8', url: 'http://10.0.0.8:18445', allowInsecureLan: true, port: '18445', detect }))).networkArgs, lanArgs('10.0.0.8', '18445'));
 });
 
+test('已有安装只给 --host：沿用原来的端口，本机的连接不用改；端口也可以写在 --url 里', async () => {
+  const detect = async () => { throw new Error('给了 --host 不应再探测'); }, existing = { platform: 'win32', firstInstall: false, host: '10.0.0.8', detect, current: { host: undefined, port: 17422 } } as const;
+  assert.deepEqual(await resolveInstallNetwork(options(existing)), { port: '17422', serviceUrl: 'http://10.0.0.8:17422', networkArgs: lanArgs('10.0.0.8', '17422') });
+  // 和已有端口对不上的，由安装命令拒绝，不会生成一个打不开的地址。
+  for (const patch of [{ url: 'http://10.0.0.8:19000' }, { port: '19000' }]) { const result = await resolveInstallNetwork(options({ ...existing, ...patch })); assert.deepEqual([result.port, result.serviceUrl], ['19000', 'http://10.0.0.8:19000']); }
+  await assert.rejects(resolveInstallNetwork(options({ ...existing, url: 'http://10.0.0.8:17422/x' })), /只填到端口/);
+});
+
 test('探测到公网地址或探测失败时拒绝，不回退到明文', async () => {
   await assert.rejects(resolveInstallNetwork(options({ detect: async () => '203.0.113.10' })), /不是私网 IP.*--cert/);
   await assert.rejects(resolveInstallNetwork(options({ detect: async () => '100.111.98.75' })), /不是私网 IP/);

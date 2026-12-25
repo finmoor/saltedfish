@@ -192,8 +192,8 @@ serviceForm.addEventListener('submit',event=>{
   event.preventDefault();reportService('');
   void(async()=>{
     const code=serviceCode.value.trim();if(!code)throw new Error('请先粘贴配对码。');
-    const paired=parseBrowserConnection(code);await serviceMessage({type:'service.add',connectionCode:code});
-    serviceCode.value='';showServiceForm(false);addedService=paired.serviceUrl;reportService(`正在连接 ${paired.serviceUrl}…`);await refresh();
+    const paired=parseBrowserConnection(code);reportService(`正在连接 ${paired.serviceUrl}…`);await serviceMessage({type:'service.add',connectionCode:code});
+    serviceCode.value='';showServiceForm(false);addedService=paired.serviceUrl;await refresh();
   })().catch(error=>reportService(reason(error),true));
 });
 

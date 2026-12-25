@@ -5,13 +5,13 @@ import { extensionUpdateProof, newNonce, sameProof } from './bridge-auth';
 import {loopbackAddress,serviceAddress} from '../src/service-address';
 import {isNewerVersion} from '../ui/extension-version.js';
 import {VERSION} from '../src/version';
-import {parseBrowserConnection} from '../src/browser-connection';
+import {parseBrowserConnection,type BrowserConnection} from '../src/browser-connection';
 import {settingsTarget} from '../ui/desktop-link.js';
 import {FILE_CHUNK_BYTES} from '../src/file-limits';
 import {migratedConnection,type ConnectionSettings,type PauseReason,type ServiceConnection} from './connection-migration';
 import {reachable} from './service-probe';
 import {attachGroupEvents,claimWrite,dissolveGroups,groupCommand,moveService,setGroupServices,showGroup} from './tab-groups';
-import {ServiceLink,type LinkCall,type LinkStatus} from './service-link';
+import {ServiceLink,recognizes,type LinkCall,type LinkStatus} from './service-link';
 
 type Settings=ConnectionSettings;
 const address=(config:Settings)=>serviceAddress(config.serviceUrl||`http://127.0.0.1:${config.port}`);
@@ -113,7 +113,8 @@ async function loadSettings(): Promise<Settings> {
 const SHARED_EVENT = /^(tabs\.|downloads\.|group\.|bridge\.(userPaused|paused|renamed|commandFinished)$)/;
 // 每个服务的管理页来源。管理页的地址可能带着一次性登录码：标签页事件发给别的服务之前去掉，自己的由那个服务按授权过滤。
 const adminPages = new Map<string, string[]>();
-const otherAdminPages = (service: string) => [...adminPages].flatMap(([address, origins]) => address === service ? [] : origins);
+let guardedOrigins: string[] = [];
+const otherAdminPages = (service: string) => guardedOrigins.filter(origin => !adminPages.get(service)?.includes(origin));
 function emit(method: string, params: JsonObject, tabId?: number) {
   const everyone = tabId === undefined || links.size === 1 || SHARED_EVENT.test(method), users = everyone ? undefined : tabUsers.get(tabId);
   for (const link of links.values()) if (everyone || users?.has(link.address)) link.event(method, method.startsWith('tabs.') ? hideAdminTab(params, otherAdminPages(link.address)) : params, tabId);
@@ -161,24 +162,45 @@ const host = {
     return { id: config.profileId, label: config.label, instanceId, version: chrome.runtime.getManifest().version, codeVersion: VERSION, userAgent: navigator.userAgent, capabilities: extensionCapabilities(STORE_BUILD), ...(chrome.runtime.id ? { extensionId: chrome.runtime.id } : {}), ...(account ? { account } : {}) };
   },
   command: handle,
-  async connected(link: ServiceLink) { if (link.service.machine) await rememberMachine(link.address, link.service.machine); await updateActivity(); },
+  async connected(link: ServiceLink) { protectAdminPages(await settings()); await remember(link); await updateActivity(); },
   disconnected(link: ServiceLink) { ended(link.address); void updateActivity().catch(() => {}); },
 };
-// 机器名记进设置：服务没连上时界面上也认得出是哪台。
-async function rememberMachine(service: string, machine: string) {
-  if (connections(await settings()).find(item => item.serviceUrl === service)?.machine === machine) return;
-  await changeSettings(next => { if (address(next) === service) next.machine = machine; else if (next.others) next.others = next.others.map(item => item.serviceUrl === service ? { ...item, machine } : item); });
+// 机器名和它的其他地址记进设置：服务没连上、以后断开了，界面上也认得出是哪台，管理页照样受保护。
+async function remember({ address: service, service: { machine, addresses = [] } }: ServiceLink) {
+  const config = await settings(), more = addresses.filter(item => item !== service && !config.protectedServices?.includes(item));
+  if (!more.length && (!machine || connections(config).find(item => item.serviceUrl === service)?.machine === machine)) return;
+  await changeSettings(next => {
+    if (more.length) next.protectedServices = [...next.protectedServices ?? [], ...more].slice(-32);
+    if (!machine) return;
+    if (address(next) === service) next.machine = machine; else if (next.others) next.others = next.others.map(item => item.serviceUrl === service ? { ...item, machine } : item);
+  });
+}
+// 配对码里的 127.0.0.1 指 Chrome 这台电脑。别的电脑上只监听本机的服务也写这个地址，拿过来连不上，还会顶掉本机服务的配对：
+// 先问本机的服务认不认，不认就什么都不改。
+async function checkLocalCode({ serviceUrl, token, pairingId }: BrowserConnection) {
+  if (!loopbackAddress(new URL(serviceUrl).hostname)) return;
+  const answer = await recognizes(serviceUrl, token, pairingId);
+  if (answer !== 'yes') throw new Error(`${answer === 'no' ? '本机的服务不认这个配对码' : '连不上本机的服务'}。在别的电脑生成的，先在那台运行 saltedfish install --host <内网 IP>，再重新生成。`);
 }
 // 让连接和设置一致：去掉不要的、换了配对的，补上新的。没变的连接不动，正在跑的操作不受影响。
 function syncLinks(config: Settings) {
   const wanted = connections(config).filter(item => item.token);
   for (const link of [...links.values()]) { const item = wanted.find(entry => entry.serviceUrl === link.address); if (!item || item.token !== link.credentials.token || item.pairingId !== link.credentials.pairingId) dropLink(link); }
   for (const { serviceUrl, token, pairingId, managerToken } of wanted) if (!links.has(serviceUrl)) links.set(serviceUrl, new ServiceLink(serviceUrl, { token, ...(pairingId ? { pairingId } : {}), ...(managerToken ? { managerToken } : {}) }, host));
-  adminPages.clear();
-  for (const { serviceUrl } of connections(config)) { const url = new URL(serviceUrl); adminPages.set(serviceUrl, [serviceUrl, ...(loopbackAddress(url.hostname) ? adminOrigins(Number(url.port)) : [])]); }
-  // 每个连着的服务的管理页都受保护：哪台电脑上的 Agent 都不能操作任何一个。
-  setAdminOrigins([...new Set([...adminOrigins(config.port), ...[...adminPages.values()].flat(), ...(config.protectedServices || [])])]);
+  protectAdminPages(config);
   setGroupServices(address(config), inUse);
+}
+// 连着的、连过的服务的管理页都受保护：哪台电脑上的 Agent 都不能操作任何一个，从哪个地址打开都一样。
+// 服务报来之前不知道它还有哪些地址，所以每个地址都带上同一端口的 127.0.0.1（本机、虚拟机、端口转发都可能用它打开）。
+const withLoopback = (serviceUrl: string) => [serviceUrl, ...adminOrigins(Number(new URL(serviceUrl).port))];
+function protectAdminPages(config: Settings) {
+  adminPages.clear();
+  for (const { serviceUrl } of connections(config)) {
+    const url = new URL(serviceUrl);
+    adminPages.set(serviceUrl, [...new Set([serviceUrl, ...(loopbackAddress(url.hostname) ? adminOrigins(Number(url.port)) : []), ...links.get(serviceUrl)?.service.addresses ?? []])]);
+  }
+  guardedOrigins = [...new Set([...adminOrigins(config.port), ...[...adminPages.values()].flat(), ...[...adminPages.keys(), ...config.protectedServices ?? []].flatMap(withLoopback)])];
+  setAdminOrigins(guardedOrigins);
 }
 async function connect(): Promise<void> {
   if (await reloading) return;
@@ -353,6 +375,9 @@ chrome.runtime.onMessage.addListener((message: JsonObject, sender, respond) => {
     if (message.type === 'service.add') {
       if (typeof message.connectionCode !== 'string') throw new Error('配对码格式不对。');
       const added = parseBrowserConnection(message.connectionCode.trim());
+      await checkLocalCode(added);
+      // 监听内网 IP 的服务，它自己那台电脑上的 Chrome 可能已经用 127.0.0.1 连着。
+      if ([...links.values()].some(link => link.ready && link.address !== added.serviceUrl && link.service.addresses?.includes(added.serviceUrl))) throw new Error('已经连着这台了。');
       await changeSettings(next => {
         if (!next.token) throw new Error('先连上第一个服务，再加别的。');
         if (added.profileId && added.profileId !== next.profileId) throw new Error('这个配对码是给另一个浏览器的。');
@@ -384,13 +409,14 @@ chrome.runtime.onMessage.addListener((message: JsonObject, sender, respond) => {
       // 配对密钥是握手 HMAC 的 key，必须与本机服务生成的字符串完全一致：64 位小写十六进制（弹窗已在提交前规范化）。
       // 后台自己把关，不依赖弹窗：带了 token 字段就必须合格，否则整条保存都不执行并明确报错，既不静默丢弃也不写入无效密钥。
       if (message.token !== undefined && !(typeof message.token === 'string' && PAIRING_KEY.test(message.token))) return { error: '配对密钥格式不对，没有保存。' };
+      if(message.connectionCode!==undefined&&typeof message.connectionCode!=='string')throw new Error('配对码格式不对。');
+      const connection=message.connectionCode===undefined?undefined:parseBrowserConnection(message.connectionCode.trim());
+      if(connection)await checkLocalCode(connection);
       // 多个设置页同时提交时串行更新，旧身份确认不能覆盖已完成的重建。
       const update = settingsUpdates.then(async () => {
         const previous = await settings(), config = { ...previous }, before = address(config);
-        if(message.connectionCode!==undefined){
-          if(typeof message.connectionCode!=='string')throw new Error('配对码格式不对。');
+        if(connection){
           if(activities.size||hasActiveOperations())throw new Error('Agent 正在操作，结束后再换。');
-          const connection=parseBrowserConnection(message.connectionCode.trim());
           // 扩展重装后身份是新生成的，管理页的“重新连接”把原身份放在配对码里，没配对的扩展接过去。已配对的扩展不能被一个码换掉身份。
           if(config.token&&connection.profileId&&connection.profileId!==config.profileId)throw new Error('这个配对码是给另一个浏览器的。');
           if(typeof message.serviceUrl==='string'&&message.serviceUrl.trim()&&serviceAddress(message.serviceUrl.trim())!==connection.serviceUrl)throw new Error('地址和配对码不一致。');

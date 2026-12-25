@@ -1,4 +1,5 @@
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http';
+import type { Server } from 'node:net';
 import {createServer as createTlsServer} from 'node:https';
 import os from 'node:os';
 import { readFile, mkdir, writeFile, rm } from 'node:fs/promises';
@@ -22,7 +23,8 @@ import { nativeSettingsReady } from './native-settings-registration.js';
 import {BrowserPairings,BrowserPairingInput} from './browser-pairings.js';
 import {extensionArchive,extensionRelease,extensionVersion} from './extension-download.js';
 import {serviceNetwork,serviceIdentity} from './service-network.js';
-import {extensionOrigin} from './service-address.js';
+import {extensionOrigin,loopbackAddress,privateAddress} from './service-address.js';
+import {defaultRouteAddress} from './install-network.js';
 import {HttpMcp,refuseOtherMachine,type HttpMcpTiming} from './mcp-http.js';
 import {parseDesktopUrl} from './desktop-links.js';
 import {validateGatewayTls} from './gateway-tls.js';
@@ -100,7 +102,8 @@ export async function startServer(config: Config, options: { setup?: SetupOption
         if (origin) response.setHeader('access-control-allow-origin', origin);
         if(manager){
           const target=parseDesktopUrl(`saltedfish-${config.port}://settings/${input.target||'overview'}`,config.port).target;
-          const code=sessions.issueCode('browser:'+input.pairingId),address=new URL(network.publicUrl);
+          // 扩展从哪个地址连，管理页就开在哪个地址：监听内网 IP 时本机的 Chrome 可能还连着 127.0.0.1。
+          const code=sessions.issueCode('browser:'+input.pairingId),address=new URL(network.lan?`http://${request.headers.host}`:network.publicUrl);
           address.searchParams.set('target',target.route);if(target.profile)address.searchParams.set('profile',target.profile);if(target.add)address.searchParams.set('add',target.add);address.hash=code.code;
           return json(response,200,{url:address.href,expiresAt:new Date(code.expiresAt).toISOString()});
         }
@@ -201,7 +204,9 @@ export async function startServer(config: Config, options: { setup?: SetupOption
       }
       if (url.pathname === '/dashboard' && request.method === 'GET') {
         if (!principal.admin) return json(response, 403, { error: { message: '请从 SaltedFish 的 dashboard 命令打开管理页。' } });
-        return json(response, 200, { version: VERSION, platform: process.platform,unified:true,serviceUrl:network.publicUrl,serviceId:serviceIdentity(config),serviceMachine:os.hostname(),systemSetupAvailable:true,agents:service.agents(),extensionDir: path.join(config.dataDir, 'extension'), requiredExtensionCapability: REQUIRED_EXTENSION_CAPABILITY, extensionRelease: packagedExtension, profiles: service.listProfiles(adminPrincipal), protection: service.protection(), remote: remote.status(), checkedAt: new Date().toISOString() });
+        // 别的电脑连不上时（只监听本机，或监听的内网 IP 没了），管理页要给出改监听的命令。
+        const lanDown=!!lan&&!lan.listening,lanAddress=lanDown||loopbackAddress(network.host)?await defaultRouteAddress():undefined;
+        return json(response, 200, { version: VERSION, platform: process.platform,unified:true,...(lanDown?{lanDown}:{}),...(lanAddress&&privateAddress(lanAddress)?{lanAddress}:{}),serviceUrl:network.publicUrl,serviceId:serviceIdentity(config),serviceMachine:os.hostname(),systemSetupAvailable:true,agents:service.agents(),extensionDir: path.join(config.dataDir, 'extension'), requiredExtensionCapability: REQUIRED_EXTENSION_CAPABILITY, extensionRelease: packagedExtension, profiles: service.listProfiles(adminPrincipal), protection: service.protection(), remote: remote.status(), checkedAt: new Date().toISOString() });
       }
       // 放弃一个永远不会再连接的配置（见 BrowserService.abandonProfile）：GET 预览要放弃的记录，POST 带着预览看到的数量二次确认。
       if (principal.admin && url.pathname === '/profiles/abandon') {
@@ -291,11 +296,23 @@ export async function startServer(config: Config, options: { setup?: SetupOption
   };
   const server=config.network?.tls?createTlsServer({cert:await readFile(config.network.tls.cert),key:await readFile(config.network.tls.key)},handler):createServer(handler);
   const local=config.network?.localPort?createServer(handler):undefined;
+  // 监听内网 IP 时，127.0.0.1 的同一端口一直开着给本机用，内网那边另开：改监听之前连好的本机 Chrome 和 Agent 不用重连，
+  // 内网 IP 暂时没了（换了网络、还没拿到地址）也不影响它们，每 30 秒再试。
+  const lan=network.lan?createServer(handler):undefined;let lanProblem='',lanRetry:NodeJS.Timeout|undefined,closing:Promise<void>|undefined;
+  const listen=(target:Server,port:number,host:string)=>new Promise<void>((resolve,reject)=>{target.once('error',error=>{target.off('listening',resolve);reject(error);});target.listen(port,host,resolve);});
+  const openLan=():Promise<void>=>listen(lan!,config.port,network.host).then(()=>{if(closing)lan!.close();else if(lanProblem)console.error(`已监听 ${network.publicUrl}。`);},error=>{
+    if(error.code!=='EADDRNOTAVAIL')throw error;
+    retryLan(`这台电脑现在没有 ${network.host} 这个地址，暂时只能从 127.0.0.1 连。`);
+  });
+  const retryLan=(problem:string)=>{
+    if(problem!==lanProblem)console.error(lanProblem=problem);
+    lanRetry=setTimeout(()=>void openLan().catch(error=>retryLan(`没有监听 ${network.host}：${error.message}`)),30000);lanRetry.unref();
+  };
   const websocket = new WebSocketServer({ noServer: true, maxPayload: 128 * 1024 * 1024 });
   // 鉴权通过前整条连接最多接收 16 KiB（含帧头），同时最多 16 条未鉴权连接：无凭据的本机进程不能让服务缓冲大帧。
   // 鉴权通过后才放宽到正常业务所需（结果可达 128 MiB）。
   const preAuth = new Map<object, { received: number; stop: () => void }>();
-  server.on('upgrade', (request, socket, head) => {
+  for (const listener of [server, lan]) listener?.on('upgrade', (request, socket, head) => {
     if (request.url !== '/bridge' || !hosts.has(request.headers.host || '') || !extensionOrigin(request.headers.origin)) {
       socket.write('HTTP/1.1 403 Forbidden\r\n\r\n'); socket.destroy(); return;
     }
@@ -360,9 +377,10 @@ export async function startServer(config: Config, options: { setup?: SetupOption
           if(socket.readyState!==1)return;
           // 只读执行一律失败的组合当它没有这个能力：用到时直接请用户更新扩展，免得 Agent 以为是表达式写错了。
           const capabilities=readOnlyBroken(auth.profile)?auth.profile.capabilities?.filter(name=>name!==CAPABILITY.readOnlyEvalV1):auth.profile.capabilities;
-          service.broker.connect({...auth.profile,capabilities,connectionType:pairingId?'direct':'legacy',sameMachine:!!pairingId&&browserOnServiceMachine(request.socket.remoteAddress,request.socket.localAddress,auth.profile.userAgent)}, socket); profileId = auth.profile.id; service.state.rememberProfile(auth.profile);
+          const sameMachine=!!pairingId&&browserOnServiceMachine(request.socket.remoteAddress,request.socket.localAddress,auth.profile.userAgent);
+          service.broker.connect({...auth.profile,capabilities,connectionType:pairingId?'direct':'legacy',sameMachine}, socket); profileId = auth.profile.id; service.state.rememberProfile(auth.profile);
           preAuth.get(request)?.stop(); clearTimeout(timer); stage = 'ready';
-          socket.send(JSON.stringify({ type: 'ready', capabilities: SERVER_CAPABILITIES,serviceUrl:network.publicUrl,serviceId:serviceIdentity(config),serviceMachine:os.hostname(),unified:true,adminOrigins:[...origins],canManage:!!pairingId&&pairings.managerActive(pairingId),...(packagedExtension?{extensionRelease:packagedExtension}:{}) }));
+          socket.send(JSON.stringify({ type: 'ready', capabilities: SERVER_CAPABILITIES,serviceUrl:network.publicUrl,serviceId:serviceIdentity(config),serviceMachine:os.hostname(),unified:true,sameMachine,adminOrigins:[...origins],canManage:!!pairingId&&pairings.managerActive(pairingId),...(packagedExtension?{extensionRelease:packagedExtension}:{}) }));
         } else throw new Error('握手尚未完成。');
       } catch (error) {
         refuse(errorInfo(error).message);
@@ -375,12 +393,13 @@ export async function startServer(config: Config, options: { setup?: SetupOption
     });
   });
   try{
-    await new Promise<void>((resolve, reject) => { server.once('error', reject); server.listen(config.port, network.host, resolve); });
-    if(local)await new Promise<void>((resolve,reject)=>{local.once('error',reject);local.listen(config.network!.localPort!,'127.0.0.1',resolve);});
+    // 本机的端口先占上：同一个安装不会起两个服务。
+    await listen(server,config.port,lan?'127.0.0.1':network.host);
+    if(local)await listen(local,config.network!.localPort!,'127.0.0.1');
+    if(lan)await openLan();
     service = new BrowserService(config);mcp=new HttpMcp(service,options.mcpTiming);remote = new RemoteConnector(service);if(network.legacyBridge)await remote.start();
-  }catch(error){server.close();local?.close();websocket.close();throw error;}
+  }catch(error){clearTimeout(lanRetry);server.close();local?.close();lan?.close();websocket.close();throw error;}
   const maintenance = setInterval(() => service.broker.pruneExpiredLeases(), 30000); maintenance.unref();
-  let closing: Promise<void> | undefined;
   return { service, server, remote, sessions,pairings,async reloadTls(){
     if(!config.network?.tls||!('setSecureContext' in server))return{reloaded:false};
     if(closing)throw new Error('服务正在关闭。');
@@ -391,13 +410,13 @@ export async function startServer(config: Config, options: { setup?: SetupOption
   }, close() {
     if (closing) return closing;
     closing = (async () => {
-    clearInterval(maintenance);
+    clearInterval(maintenance);clearTimeout(lanRetry);
     remote.close();
     await mcp.close();
     const closed = new Promise<void>(resolve => server.close(() => resolve()));
-    const localClosed=local?new Promise<void>(resolve=>local.close(()=>resolve())):Promise.resolve();
+    const othersClosed=[local,lan].map(item=>item&&new Promise<void>(resolve=>item.close(()=>resolve())));
     for (const client of websocket.clients) client.terminate();
-    await service.close(); server.closeAllConnections();local?.closeAllConnections();await Promise.all([closed,localClosed]); websocket.close();
+    await service.close(); server.closeAllConnections();local?.closeAllConnections();lan?.closeAllConnections();await Promise.all([closed,...othersClosed]); websocket.close();
     })();
     return closing;
   } };

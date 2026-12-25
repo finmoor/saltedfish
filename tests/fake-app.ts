@@ -24,6 +24,8 @@ export interface FakeServer {
   checkedAt?: () => string;
   /** /dashboard 的 agents（服务端的 Agent 摘要）；不设时和旧服务一样不带这个字段。 */
   agents?: any[];
+  /** /dashboard 的服务地址和本机内网 IP；不设时和旧服务一样不带。 */
+  reach?: { serviceUrl: string; lanAddress?: string; lanDown?: boolean };
   remote: any; rpc: Record<string, RpcHandler>; log: ServerRequest[];
   /** 拦截某个请求（"METHOD /path"，或 "RPC chrome_xxx"）；返回 undefined 则交给默认实现。可返回挂起的 promise 来模拟慢请求。 */
   hooks: Record<string, (request: ServerRequest) => unknown>;
@@ -95,7 +97,7 @@ async function respond(server: FakeServer, url: string, init: any): Promise<{ st
   if (url === '/session' && method === 'POST') return bearer === server.credential ? { status: 200, body: { token: server.session = `session-token-${++server.sessions}`, expiresAt: new Date(Date.now() + 36e5).toISOString(), idleSeconds: 1800 } } : { status: 401, body: { error: 'UNAUTHORIZED' } };
   if (url === '/session' && method === 'DELETE') { if (bearer === server.session) server.session = ''; return { status: 200, body: {} }; }
   if (bearer !== server.session || !bearer) return { status: 401, body: { error: 'UNAUTHORIZED' } };
-  if (url === '/dashboard') return { status: 200, body: { version: '0.2.0-beta.22', checkedAt: server.checkedAt?.() ?? new Date().toISOString(), extensionDir: 'C:/saltedfish/extension', profiles: server.profiles, remote: server.remote, requiredExtensionCapability: 'interaction-v5', protection: server.protection, ...(server.agents ? { agents: server.agents } : {}) } };
+  if (url === '/dashboard') return { status: 200, body: { version: '0.2.0-beta.22', checkedAt: server.checkedAt?.() ?? new Date().toISOString(), extensionDir: 'C:/saltedfish/extension', profiles: server.profiles, remote: server.remote, requiredExtensionCapability: 'interaction-v5', protection: server.protection, ...(server.agents ? { agents: server.agents } : {}), ...server.reach } };
   if (url === '/clients' && method === 'GET') return { status: 200, body: { clients: server.clients } };
   if (url === '/setup/clients') return { status: 200, body: { clients: setupClients.map(client => ({ client, label: clientLabels[client], userOnly: clientUserOnly(client), ownApprovals: clientOwnApprovals(client), connection: 'not_configured', configExists: false, cliDetected: true, target: `C:/home/.${client}`, scope: '', note: '', format: 'v2' })) } };
   if (url === '/setup/history') return { status: 200, body: { changes: [] } };

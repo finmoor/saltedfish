@@ -267,6 +267,15 @@ test('一个浏览器同时连两个服务', async t => {
     const { others } = browser.local.settings as any; assert.equal(others.length, 1); assert.notEqual(others[0].pairingId, before);
   });
 
+  await t.test('别的电脑的 127.0.0.1 配对码：本机的服务不认或连不上，就什么都不改，原来的连接不断', async () => {
+    const foreign = await direct(), data = JSON.parse(Buffer.from((await code(foreign)).slice(11), 'base64url').toString()); await foreign.cleanup();
+    const at = (serviceUrl: string) => 'sf-connect:' + Buffer.from(JSON.stringify({ ...data, serviceUrl })).toString('base64url');
+    const before = structuredClone(browser.local.settings), links = [online(home), online(away)];
+    for (const [serviceUrl, reason] of [[addressOf(home), '本机的服务不认这个配对码'], [addressOf(foreign), '连不上本机的服务']] as const) for (const type of ['service.add', 'settings.save'])
+      assert.match((await message({ type, connectionCode: at(serviceUrl) })).error, new RegExp(reason + '。在别的电脑生成的，先在那台运行 saltedfish install --host'));
+    assert.deepEqual(browser.local.settings, before); assert.deepEqual([online(home), online(away)], links); await connected(2);
+  });
+
   await t.test('只动主服务的连接设置：主服务重连，别的电脑正在做的不停', async () => {
     let finish: ((value: unknown) => void) | undefined; const [before, other] = [online(home), online(away)];
     browser.hooks.command = (_tabId, method, params) => method === 'Runtime.evaluate' && String(params.expression).includes('long-b') ? new Promise(resolve => { finish = resolve; }) : undefined;
@@ -323,9 +332,8 @@ test('一个浏览器同时连两个服务', async t => {
   });
 
   await t.test('重建身份：所有服务的配对一起作废，标签组解散，要重新配对', async () => {
-    const other = await fixture(); t.after(() => other.cleanup()); // 占一个地址，配对码是假的，连不上也要一起清掉
-    const fake = { version: 1, serviceUrl: addressOf(other), pairingId: randomUUID(), token: 'ab'.repeat(32) };
-    assert.equal((await message({ type: 'service.add', connectionCode: 'sf-connect:' + Buffer.from(JSON.stringify(fake)).toString('base64url') })).saved, true); assert.equal((await services()).length, 2);
+    const other = await direct(); // 连上又关掉的那台也要一起清掉
+    assert.equal((await message({ type: 'service.add', connectionCode: await code(other) })).saved, true); assert.equal((await services()).length, 2); await other.cleanup();
     await until(async () => !(await message({ type: 'settings.get' })).activities.length, '没有在途操作');
     const reply = await message({ type: 'settings.save', resetIdentity: true, expectedProfileId: profileId }); assert.equal(reply.saved, true, JSON.stringify(reply));
     await until(() => !online(away), '离线'); const saved = browser.local.settings as any;

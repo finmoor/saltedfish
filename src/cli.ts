@@ -13,7 +13,7 @@ import { clientCredential as sharedCredential, type CredentialStore } from './cl
 import { connectClients, connectHelp } from './client-connect.js';
 import { clientLaunch } from './client-launch.js';
 import { parseDesktopUrl, serviceDashboardLoginUrl } from './desktop-links.js';
-import {servicePublicUrl,serviceInternalUrl} from './service-network.js';
+import {servicePublicUrl,serviceInternalUrl,serviceLocalUrl} from './service-network.js';
 import {configureServer} from './service-config.js';
 import { registerDesktopLaunch, unregisterDesktopLaunch } from './desktop-registration.js';
 import { openDashboard } from './open-dashboard.js';
@@ -143,7 +143,7 @@ try {
       if (process.platform !== 'win32' || process.env.SALTEDFISH_NO_BROWSER) throw new Error('本机应用未启用自动打开浏览器，请从管理页选择其他登录方式。');
       await ensureServer(config);
       const {code}=await adminRequest(config,'/session/code','POST',{}) as {code:string};
-      const url=serviceDashboardLoginUrl(servicePublicUrl(config),code,desktop.target);
+      const url=serviceDashboardLoginUrl(serviceLocalUrl(config),code,desktop.target);
       // 只打开固定本机管理页；不向调用网页、扩展、stdout或日志返回码或密钥。
       await openDashboard(url);
     } else if (command === 'serve') {
@@ -199,7 +199,8 @@ try {
         // SALTEDFISH_NO_BROWSER=1 时只打印地址（脚本、无桌面环境和测试用）；登录码一次有效，打印出来也不是长期凭据。
         const printOnly = process.platform !== 'win32' || !!process.env.SALTEDFISH_NO_BROWSER;
         const { code, shortCode } = await adminRequest(config, printOnly ? '/session/code?short=1' : '/session/code', 'POST', {}) as { code: string; shortCode?: string };
-        const url = serviceDashboardLoginUrl(servicePublicUrl(config), code, undefined, process.argv.includes('--onboarding'));
+        // 在这台电脑上打开时用本机地址，和扩展里打开的是同一个；打印出来的可能要在别的电脑上打开。
+        const url = serviceDashboardLoginUrl(printOnly ? servicePublicUrl(config) : serviceLocalUrl(config), code, undefined, process.argv.includes('--onboarding'));
         if (!printOnly) await openDashboard(url);
         else {
           console.log(url);

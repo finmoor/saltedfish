@@ -17,7 +17,7 @@ import { desktopConfigPath, firstClientPath } from './client-paths.js';
 import { savedCredential } from './client-credentials.js';
 import { BrowserError } from './shared.js';
 import { loadConfig, type Config } from './config.js';
-import { serviceInternalUrl } from './service-network.js';
+import { serviceAgentUrl } from './service-network.js';
 import { z } from 'zod';
 
 export { clientLabels, setupClients, type SetupClient } from './client-types.js';
@@ -302,9 +302,9 @@ export class ClientSetup {
   private async httpEntry(entry: ClientEntry): Promise<SetupEntry> {
     const config = await loadConfig(this.config.dataDir);
     // 预览时凭据还没建，占位令牌只用于生成预览，apply 会换成真实凭据重新生成。
-    if (entry.env.CHROME_MCP_TOKEN_FILE === this.pendingTokenFile) return { url: `${serviceInternalUrl(config)}/mcp`, headers: { Authorization: 'Bearer <接入时创建>' } };
+    if (entry.env.CHROME_MCP_TOKEN_FILE === this.pendingTokenFile) return { url: `${serviceAgentUrl(config)}/mcp`, headers: { Authorization: 'Bearer <接入时创建>' } };
     const token = await readFile(entry.env.CHROME_MCP_TOKEN_FILE!, 'utf8').catch((error: NodeJS.ErrnoException) => { if (error.code === 'ENOENT') throw new BrowserError('CLIENT_CREDENTIAL_MISSING', '接入入口的令牌文件不存在，未修改配置。运行 saltedfish install 重新生成后再接入。'); throw error; });
-    return { url: `${serviceInternalUrl(config)}/mcp`, headers: { Authorization: `Bearer ${token.trim()}` } };
+    return { url: `${serviceAgentUrl(config)}/mcp`, headers: { Authorization: `Bearer ${token.trim()}` } };
   }
   private get pendingTokenFile() { return path.join(this.config.dataDir, 'clients', '.pending-credential.token'); }
   private async stdioEntry(client: SetupClient, create: boolean | 'preview' = false): Promise<ClientEntry> {

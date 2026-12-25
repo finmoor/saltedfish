@@ -26,7 +26,7 @@ npm run test:ui
 ## 长期约束
 
 - 新功能不往页面 DOM 和主世界里加东西，不增加页面能观察到的事件和时序差异；给用户看的提示画在页面外（CDP Overlay、扩展界面）。
-- 本机 Agent 能读写哪些文件由它自己的 harness 决定，服务只拒绝 SaltedFish 数据目录（含 npm 安装目录）和网络共享路径，不加目录白名单。前提是 `/mcp` 只接受本机连接（`src/mcp-http.ts` 的 `fromThisMachine`）。服务不监听 `0.0.0.0`；Linux 默认监听内网 IP，给别的电脑上的 Chrome 扩展连。
+- 本机 Agent 能读写哪些文件由它自己的 harness 决定，服务只拒绝 SaltedFish 数据目录（含 npm 安装目录）和网络共享路径，不加目录白名单。前提是 `/mcp` 只接受本机连接（`src/mcp-http.ts` 的 `fromThisMachine`）。服务不监听 `0.0.0.0`；Linux 默认监听内网 IP，给别的电脑上的 Chrome 扩展连；监听内网 IP 时，127.0.0.1 的同一端口也开着，给本机用。
 - 服务、npm 包和扩展用同一个版本号，`manifest.json` 的 `version` 和 `version_name` 都写它；`scripts/check-release.mjs` 会核对。已交付的包不改字节，产品字节有任何变化都要升版本号。
 - 客户端配置里的连接名是 `saltedfish`，`connect` 和 `upgrade` 自动迁移旧的 `feng-chrome` 条目。工具名 `chrome_*`、HMAC 域、`CHROME_MCP_*` 环境变量、页面运行时的内部标识（如 `FengPage`）和存储键保持不变，改了会中断握手或丢失配对。见 [docs/branding.md](docs/branding.md)。
 

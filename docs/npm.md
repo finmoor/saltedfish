@@ -54,9 +54,9 @@ Windows 上扩展设置页的“打开管理页”只认安装命令输出的扩
 
 扩展 0.3.38 起可以同时连几个服务，比如自己的电脑一个、开发机一个：
 
-1. 在另一台电脑上运行 `saltedfish install`，接入那台的 Agent。服务要监听 Chrome 这台电脑连得到的地址，见 [Linux 服务器部署](#linux-服务器部署)。
+1. 在另一台电脑上运行 `saltedfish install`，接入那台的 Agent。那台是 Windows 或 macOS 时，再[让它监听内网 IP](#windowsmacos-监听内网-ip)；Linux 默认就是。
 2. 在那台的管理页“浏览器”里生成配对码。
-3. 在 Chrome 里点扩展图标，在“别的电脑”里点“再连一台”，粘贴配对码。原来的连接不断。
+3. 在 Chrome 里点扩展图标，在“别的电脑”里点“再连一台”，粘贴配对码。地址已经在码里，不用填。原来的连接不断。
 
 每个 Chrome 配置分别添加，最多 8 个服务。连上以后：
 
@@ -122,7 +122,17 @@ saltedfish dashboard
 saltedfish install --local --no-connect
 ```
 
-Windows 和 macOS 默认只监听本机。`--local` 不能与 `--host`、`--url`、证书或内网明文选项混用。重复运行 `install` 不会自动改变既有监听方式；显式指定网络选项会重新配置。`--port` 用于首次安装，已有安装不会通过它更换端口。
+`--local` 不能与 `--host`、`--url`、证书或内网明文选项混用。重复运行 `install` 不会自动改变既有监听方式；显式指定网络选项会重新配置。`--port` 用于首次安装，已有安装不会通过它更换端口。
+
+### Windows、macOS 监听内网 IP
+
+Windows 和 macOS 默认只监听本机。要让别的电脑上的 Chrome 连进来，指定这台电脑的内网 IP（管理页“浏览器”里有填好 IP 的命令）：
+
+```sh
+saltedfish install --host 192.168.1.10 --no-connect
+```
+
+端口不变，`127.0.0.1` 也还能用，这台电脑上的 Chrome 和 Agent 不用重连。系统问是否放行 node 时选“允许”。IP 变了就用新 IP 再运行一次，用旧 IP 配对的 Chrome 要重新配对。改回只监听本机：`saltedfish install --local --no-connect`。
 
 ### HTTP 与 HTTPS
 
@@ -144,7 +154,7 @@ saltedfish configure-server --host 192.168.1.10 --url http://192.168.1.10:18445 
 saltedfish start
 ```
 
-`configure-server` 的明文内网模式必须显式传入 `--allow-insecure-lan`；HTTPS 使用 `--cert`、`--key`，不能同时启用明文模式。修改地址后，核对扩展和 Agent 配置中的地址。Linux 更新原路径下的证书文件后，可向服务发送 `SIGHUP`；新证书校验失败时继续使用原证书。
+`configure-server` 的明文内网模式必须显式传入 `--allow-insecure-lan`；HTTPS 使用 `--cert`、`--key`，不能同时启用明文模式。地址里的端口要和服务的一致。改用 HTTPS 后，核对扩展和 Agent 配置中的地址。Linux 更新原路径下的证书文件后，可向服务发送 `SIGHUP`；新证书校验失败时继续使用原证书。
 
 ## 开机启动
 

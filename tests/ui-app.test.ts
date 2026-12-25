@@ -438,6 +438,19 @@ test('浏览器都暂停着：概览叫人到扩展里继续连接，不引到�
   assert.equal(app.text('#overview-title'), '打开浏览器，继续连接。', '有没暂停的离线浏览器时按离线说');
 });
 
+test('浏览器页：服务只监听本机时给出改监听的命令，写明配对码只有本机能用；监听内网 IP 后不再提示', async t => {
+  const server = createServer({ profiles: [online(1, '个人')], reach: { serviceUrl: 'http://127.0.0.1:17422', lanAddress: '192.168.1.10' } }), app = await mountApp(t, { server }); await app.navigate('accounts');
+  const hidden = () => [app.$('#lan-setup').hidden, app.$('#pairing-local-only').hidden];
+  assert.deepEqual(hidden(), [false, false]); assert.equal(app.text('#lan-command'), 'saltedfish install --host 192.168.1.10 --no-connect');
+  app.click('#copy-lan-command'); await app.flush(); assert.equal(app.copied.at(-1), 'saltedfish install --host 192.168.1.10 --no-connect');
+  server.reach = { serviceUrl: 'http://127.0.0.1:17422' }; await app.tick(); assert.equal(app.text('#lan-command'), 'saltedfish install --host <内网 IP> --no-connect', '查不到内网 IP 时留空让人填');
+  assert.match(app.text('#lan-reason'), /^服务只监听本机，/);
+  server.reach = { serviceUrl: 'http://192.168.1.10:17422' }; await app.tick(); assert.deepEqual(hidden(), [true, true]);
+  // 换了网络，原来的内网 IP 没了：配对码不是只有本机能用，但要先换成现在的 IP。
+  server.reach = { serviceUrl: 'http://192.168.1.10:17422', lanDown: true, lanAddress: '10.0.0.8' }; await app.tick(); assert.deepEqual(hidden(), [false, true]);
+  assert.match(app.text('#lan-reason'), /^服务监听的内网 IP 不在了，/); assert.equal(app.text('#lan-command'), 'saltedfish install --host 10.0.0.8 --no-connect');
+});
+
 test('配对码被扩展用掉后收尾：清掉用过的码；名称没动过就一起清空并收起“连接另一个 Chrome”', async t => {
   const server = createServer({ profiles: [online(1, '个人')] }); let pairings: any[] = [], next = 20;
   server.hooks['GET /browser-pairings'] = () => ({ status: 200, body: { pairings } });
