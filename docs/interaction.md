@@ -650,7 +650,7 @@ Agent 的文件访问许可应由它自己的 harness 管理。SaltedFish 不另
 
 默认全局并发 `maxPendingRequests` 为 128。单个非管理员主体最多约 1/8（至少 1，默认 16）；另留约 1/8 给管理员恢复操作。超出分别返回 `PRINCIPAL_BUSY`、`SERVER_BUSY`，都是此次操作未开始。
 
-非管理员合计结果存储最多使用 `resultByteLimit` 的 90%，单个主体约 1/4、最低额度 64 KiB。超出时可带 `RESULT_STORAGE_FAILED`，不重判已完成业务；管理员可用 `results list`、`results remove` 清理。管理员仍受全局容量限制。
+非管理员合计结果存储最多使用 `resultByteLimit` 的 90%，单个主体约 1/4、最低额度 64 KiB；达到上限时按时间顺序自动淘汰最旧的已登记结果（非管理员不淘汰管理员结果）。单条超限或剩余空间不足时带 `RESULT_STORAGE_FAILED`，不重判已完成业务；管理员也可用 `results list`、`results remove` 手动清理。管理员受全局容量限制。
 
 授权后的页面操作仍可以使用登录身份读写网站。原始脚本、CDP、只读授权提示与标签组都不能代替操作系统权限或网站业务授权。
 

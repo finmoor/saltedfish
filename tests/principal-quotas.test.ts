@@ -1,6 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { randomUUID } from 'node:crypto';
+import { readdir } from 'node:fs/promises';
+import path from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { fixture, fakeProfile, testDirectory } from './helpers.js';
 import { StateStore } from '../src/state-store.js';
@@ -54,21 +56,81 @@ test('全局上限保持，并为管理员保留名额：非管理员只能用�
   release(); await Promise.all(pending);
 });
 
-test('结果文件配额：单个主体最多 1/4，非管理员合计留 10% 给管理员；超出的结果不落盘但业务不判失败，管理员仍能保存', async t => {
+test('结果文件自动淘汰：单主体超额只淘汰自己最旧的，总容量超额只淘汰非管理员最旧的，管理员结果不受影响，单条超限不清空旧结果', async t => {
   const f = await fixture(); t.after(() => f.cleanup());
   f.config.resultByteLimit = 1_000_000; f.config.outputLimit = 50; // 单个主体 250000，非管理员合计 900000；每个结果约 100002 字节
-  const profile = await fakeProfile(f.config, 'A', () => 'x'.repeat(100000));
+  let size = 100000;
+  const profile = await fakeProfile(f.config, 'A', () => 'x'.repeat(size));
   const save = async (principal: Principal) => { const result = await invoke(f, principal, 'chrome_evaluate', { profileId: profile.id, tabId: 1, expression: '1' }); assert.equal(result.ok, true, '业务动作本身成功'); return result; };
-  const stored = (result: Awaited<ReturnType<typeof save>>) => (result.data as { saved?: boolean; artifactId?: string }).saved === true;
-  const first = newClient(f, 'first');
-  assert.ok(stored(await save(first))); assert.ok(stored(await save(first)));
-  const over = await save(first);
-  assert.equal(over.warnings?.[0]?.code, 'RESULT_STORAGE_FAILED'); assert.match(over.warnings![0]!.message, /已达配额/); assert.ok(!stored(over));
-  for (let i = 0; i < 3; i++) { const other = newClient(f, `other${i}`); assert.ok(stored(await save(other))); assert.ok(stored(await save(other))); }
-  const squeezed = await save(newClient(f, 'late'));
-  assert.equal(squeezed.warnings?.[0]?.code, 'RESULT_STORAGE_FAILED'); assert.match(squeezed.warnings![0]!.message, /保留给管理员/);
-  const admin = await f.service.invoke('chrome_evaluate', { profileId: profile.id, tabId: 1, expression: '1' }, 'admin', adminPrincipal);
-  assert.ok(stored(admin), '管理员仍能保存');
+  const artifactId = (result: Awaited<ReturnType<typeof save>>) => (result.data as { saved?: boolean; artifactId?: string }).saved ? (result.data as { artifactId: string }).artifactId : undefined;
+  const diskFiles = () => readdir(path.join(f.config.dataDir, 'results'));
+
+  const first = newClient(f, 'first'), bystander = newClient(f, 'bystander');
+  const b1 = artifactId(await save(bystander))!;
+  const f1 = artifactId(await save(first))!, f2 = artifactId(await save(first))!;
+  assert.ok(b1 && f1 && f2);
+  // first 超过单主体 250000：自动淘汰 first 最旧的 f1，不碰 bystander 的 b1
+  const f3 = artifactId(await save(first))!;
+  assert.ok(f3, '淘汰旧结果后保存成功');
+  assert.equal(f.service.state.artifact(f1), undefined, '最旧结果元数据已删');
+  assert.ok(f.service.state.artifact(f2) && f.service.state.artifact(f3) && f.service.state.artifact(b1), '较新结果和其他客户端保留');
+  assert.equal((await diskFiles()).includes(`${f1}.json`), false, '磁盘文件一并删除');
+  assert.ok(f.service.state.principalResultBytes(first.id) <= 250_000);
+  // 管理员读已淘汰结果返回 RESULT_NOT_FOUND
+  assert.equal((await f.service.invoke('chrome_read_result', { artifactId: f1, offset: 0, limit: 100 }, 'admin', adminPrincipal)).error?.code, 'RESULT_NOT_FOUND');
+
+  // 单条结果本身大于单主体上限：直接警告，不清空已有结果
+  size = 260000;
+  const tooBig = await save(first);
+  assert.equal(tooBig.warnings?.[0]?.code, 'RESULT_STORAGE_FAILED'); assert.match(tooBig.warnings![0]!.message, /已达配额/);
+  assert.ok(f.service.state.artifact(f2) && f.service.state.artifact(f3), '装不下时没有误删旧结果');
+
+  // 非管理员合计触顶 900000：新非管理员淘汰全局最旧的非管理员结果，不淘汰管理员结果
+  size = 100000;
+  const adminKeep = await f.service.invoke('chrome_evaluate', { profileId: profile.id, tabId: 1, expression: '1' }, 'admin', adminPrincipal);
+  const adminId = artifactId(adminKeep)!; assert.ok(adminId);
+  for (let i = 0; i < 3; i++) { const other = newClient(f, `other${i}`); assert.ok(artifactId(await save(other))); assert.ok(artifactId(await save(other))); }
+  // 此时已有 b1(1) + f2,f3(2) + adminId(1) + 3*2(6) = 1000020? 在保存过程中已触发淘汰，总非管理员 + admin <= 900000，adminId 仍在
+  assert.ok(f.service.state.artifact(adminId), '非管理员不会淘汰管理员结果');
+  assert.ok(f.service.stats().resultBytes <= 900_000, '非管理员保存后仍为管理员留出 10% 余量');
+
+  // 管理员占满到只剩 < 100000 非管理员可用空间时，非管理员无法淘汰管理员结果，明确提示保留给管理员；管理员仍能保存并按全局上限淘汰
+  size = 850000;
+  const bigAdmin = await f.service.invoke('chrome_evaluate', { profileId: profile.id, tabId: 1, expression: '1' }, 'admin', adminPrincipal);
+  const bigAdminId = artifactId(bigAdmin)!; assert.ok(bigAdminId, '管理员超全局上限时可淘汰旧结果保存');
+  size = 100000;
+  const blocked = await save(newClient(f, 'late'));
+  assert.equal(blocked.warnings?.[0]?.code, 'RESULT_STORAGE_FAILED'); assert.match(blocked.warnings![0]!.message, /保留给管理员/);
+  assert.ok(f.service.state.artifact(bigAdminId), '管理员结果未被非管理员淘汰');
+  const adminAfter = await f.service.invoke('chrome_evaluate', { profileId: profile.id, tabId: 1, expression: '1' }, 'admin', adminPrincipal);
+  assert.ok(artifactId(adminAfter), '管理员仍可使用保留空间');
+  assert.equal((await diskFiles()).length, f.service.state.listArtifacts().length, '磁盘文件与数据库一致');
+});
+
+test('结果文件自动淘汰：并发写入不超配额、不泄漏 pending，旧库升级后原管理员结果受保护', async t => {
+  const f = await fixture(); t.after(() => f.cleanup());
+  f.config.resultByteLimit = 1_000_000; f.config.outputLimit = 50; // 单主体 250000
+  const profile = await fakeProfile(f.config, 'A', () => 'x'.repeat(100000));
+  const client = newClient(f, 'burst');
+  const results = await Promise.all(Array.from({ length: 6 }, (_, i) => invoke(f, client, 'chrome_evaluate', { profileId: profile.id, tabId: i + 1, expression: '1' })));
+  for (const r of results) assert.equal(r.ok, true);
+  assert.equal(f.service.stats().pendingResultBytes, 0);
+  assert.ok(f.service.state.principalResultBytes(client.id) <= 250_000);
+  assert.equal((await readdir(path.join(f.config.dataDir, 'results'))).length, f.service.state.listArtifacts().length);
+
+  // 旧库（无 is_admin 列）升级后，原有 admin:/admin 归属的结果被识别为管理员结果
+  const temp = await testDirectory(); t.after(() => temp.cleanup());
+  const store = new StateStore(temp.directory);
+  const db = (store as unknown as { db: DatabaseSync }).db;
+  db.exec('ALTER TABLE artifacts DROP COLUMN is_admin');
+  db.prepare('INSERT INTO artifacts(id,profile_id,owner,extension,size,created_at) VALUES(?,?,?,?,?,?)').run('a1', 'p', 'admin:dash', 'png', 500, '2026-01-01T00:00:00.000Z');
+  db.prepare('INSERT INTO artifacts(id,profile_id,owner,extension,size,created_at) VALUES(?,?,?,?,?,?)').run('u1', 'p', 'client-1:s', 'png', 300, '2026-01-01T00:00:01.000Z');
+  store.close();
+  const upgraded = new StateStore(temp.directory);
+  try {
+    assert.equal(upgraded.adminResultBytes(), 500);
+    assert.deepEqual(upgraded.oldestArtifacts({ kind: 'nonAdmin' }).map(item => item.id), ['u1']);
+  } finally { upgraded.close(); }
 });
 
 // ---- 任务去重收据 ----

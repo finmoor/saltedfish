@@ -130,17 +130,27 @@ test('自动重连后旧连接提交的任务尾部仍不会继续派发（授�
   assert.equal(h.f.service.broker.stats().leases, 0, '任务释放了自己的租约');
 });
 
-test('远程结果配额按稳定身份计：同一连接内、以及重连之后，同一个 Agent 保存的结果合计受单主体上限约束', async t => {
+test('远程结果配额按稳定身份计：同一连接内、以及重连之后，同一个 Agent 共享单主体上限并只淘汰自己最旧的结果', async t => {
   const h = await harness(t);
-  h.f.config.resultByteLimit = 1_000_000; h.f.config.outputLimit = 50; // 单个主体 250000；每个结果约 100002 字节，第三个会超
-  h.behaviour.evaluate = () => 'x'.repeat(100000);
-  const save = async () => { const result = await call(h.agent, 'chrome_evaluate', { ...h.target, expression: '1' }); assert.equal(result.ok, true, '业务动作本身成功'); return result; };
-  const stored = (result: any) => result.data?.saved === true;
-  assert.ok(stored(await save())); assert.ok(stored(await save()));
-  const over = await save();
-  assert.ok(!stored(over), '同一连接内第三个结果超出单主体上限'); assert.equal(over.warnings?.[0]?.code, 'RESULT_STORAGE_FAILED');
+  h.f.config.resultByteLimit = 1_000_000; h.f.config.outputLimit = 50; // 单个主体 250000；每个结果约 100002 字节，第三个会淘汰第一个
+  let size = 100000;
+  h.behaviour.evaluate = () => 'x'.repeat(size);
+  const save = async (who = h.agent) => { const result = await call(who, 'chrome_evaluate', { ...h.target, expression: '1' }); assert.equal(result.ok, true, '业务动作本身成功'); return result; };
+  const artifactId = (result: any) => result.data?.saved === true ? result.data.artifactId as string : undefined;
+  const otherId = artifactId(await save(h.other))!; assert.ok(otherId);
+  const first = artifactId(await save())!, second = artifactId(await save())!;
+  assert.ok(first && second);
+  const third = artifactId(await save())!;
+  assert.ok(third, '同一连接内超额时自动淘汰最旧结果');
+  assert.equal(h.f.service.state.artifact(first), undefined, '第一个结果已被淘汰');
+  assert.ok(h.f.service.state.artifact(second) && h.f.service.state.artifact(otherId), '第二个和其他 Agent 的结果保留');
   await h.reconnect();
-  const again = await save();
-  assert.ok(!stored(again), '重连不能让配额归零'); assert.equal(again.warnings?.[0]?.code, 'RESULT_STORAGE_FAILED');
-  assert.ok(stored(await call(h.other, 'chrome_evaluate', { ...h.target, expression: '1' })), '其他 Agent 不受影响');
+  const fourth = artifactId(await save())!;
+  assert.ok(fourth, '重连后继续按同一主体配额自动淘汰');
+  assert.equal(h.f.service.state.artifact(second), undefined, '重连不能让配额归零，应淘汰重连前残留的第二个结果');
+  assert.ok(h.f.service.state.artifact(third) && h.f.service.state.artifact(fourth) && h.f.service.state.artifact(otherId));
+  size = 260000;
+  const over = await save();
+  assert.equal(artifactId(over), undefined, '单条超过单主体上限时仍拒绝落盘'); assert.equal(over.warnings?.[0]?.code, 'RESULT_STORAGE_FAILED');
+  assert.ok(h.f.service.state.artifact(third) && h.f.service.state.artifact(fourth), '单条超限时保留已有结果');
 });

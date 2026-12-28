@@ -126,6 +126,7 @@ export class BrowserService {
   private pathPattern?: RegExp;
   private pendingResultBytes = 0;
   private untrackedResultBytes = 0;
+  private saveQueue: Promise<void> = Promise.resolve();
   readonly resultReader = new ResultReader();
   readonly uploadFetches = new UploadFetches();
   // 下载时弹过“另存为”的连接（Chrome 开着“下载前询问保存位置”，扩展读不到这个设置）：之后小文件改回传内容，免得每次弹框。
@@ -456,7 +457,9 @@ export class BrowserService {
       return { ...page,mode:'raw', latestSequence: page.items.at(-1)?.sequence??Number(args.since),headSequence:history.latestSequence,droppedBefore: history.droppedBefore };
     }
     if (name === 'chrome_read_result') {
-      if (this.state.artifact(String(args.artifactId))?.extension === 'png') {
+      const artifact = this.state.artifact(String(args.artifactId));
+      if (!artifact) throw new BrowserError('RESULT_NOT_FOUND', '没有这个结果，可能已被清理或淘汰。', NOT_DISPATCHED);
+      if (artifact.extension === 'png') {
         const bytes = await readFile(path.join(this.config.dataDir, 'results', `${args.artifactId}.png`));
         if (bytes.length > MAX_INLINE_IMAGE_BYTES) throw new BrowserError('RESULT_TOO_LARGE', '截图超过 10 MiB，不能直接返回；请在管理页查看。', NOT_DISPATCHED);
         return { artifactId: args.artifactId, bytes: bytes.length, image: { mimeType: 'image/png', data: bytes.toString('base64') } };
@@ -466,7 +469,7 @@ export class BrowserService {
     }
     if (name === 'chrome_save_result') {
       const artifact = this.state.artifact(String(args.artifactId));
-      if (!artifact) throw new BrowserError('RESULT_NOT_FOUND', '没有这个结果，可能已被管理员删除。', NOT_DISPATCHED);
+      if (!artifact) throw new BrowserError('RESULT_NOT_FOUND', '没有这个结果，可能已被清理或淘汰。', NOT_DISPATCHED);
       if (!principal.admin && (typeof artifact.profileId !== 'string' || !allowsProfile(principal, artifact.profileId))) throw new BrowserError('RESULT_NOT_AUTHORIZED', '此结果不属于客户端获准访问的账号。', NOT_DISPATCHED);
       const extension = artifact.extension === 'png' ? 'png' : 'json', content = await readFile(path.join(this.config.dataDir, 'results', `${args.artifactId}.${extension}`));
       return { artifactId: args.artifactId, saved: await writeOutputFile(this.config, principal, { path: String(args.path), overwrite: args.overwrite === true }, content, extension === 'png' ? IMAGE_OUTPUT : TEXT_OUTPUT) };
@@ -790,14 +793,61 @@ export class BrowserService {
     }
   }
 
+  private async withSaveLock<T>(work: () => Promise<T>): Promise<T> {
+    const previous = this.saveQueue;
+    let release!: () => void;
+    this.saveQueue = new Promise<void>(resolve => { release = resolve; });
+    await previous;
+    try { return await work(); }
+    finally { release(); }
+  }
+
+  private async evictArtifacts(scope: Parameters<StateStore['oldestArtifacts']>[0], needed: number) {
+    const skipped = new Set<string>(), folder = path.join(this.config.dataDir, 'results');
+    while (needed > 0) {
+      const batch = this.state.oldestArtifacts(scope, 200 + skipped.size).filter(item => !skipped.has(item.id));
+      if (!batch.length) return;
+      for (const item of batch) {
+        if (needed <= 0) return;
+        if (item.extension !== 'json' && item.extension !== 'png') { skipped.add(item.id); continue; }
+        const file = path.join(folder, `${item.id}.${item.extension}`);
+        try {
+          await rm(file, { force: true });
+          this.resultReader.forget(file);
+          this.state.removeArtifact(item.id);
+          needed -= item.size;
+        } catch {
+          skipped.add(item.id);
+        }
+      }
+    }
+  }
+
   private async save(content: string | Buffer, extension: string, profileId: string | undefined, owner: string, principal: Principal) {
     const size = Buffer.byteLength(content), limit = this.config.resultByteLimit ?? 1024 * 1024 * 1024;
-    const used = this.state.resultBytes() + this.untrackedResultBytes + this.pendingResultBytes;
-    // 非管理员主体：总量留 1/10 给管理员，单个主体最多占 1/4；管理员只受全局上限约束。
-    if (used + size > (principal.admin ? limit : limit - Math.floor(limit / 10))) throw new BrowserError('RESULT_QUOTA', principal.admin ? '结果文件已达到配置容量。请管理结果文件或调整 resultByteLimit；诊断中的 untrackedResultBytes 表示未登记的崩溃残留。' : '结果文件已接近配置容量，剩余部分保留给管理员。请通知管理员清理结果文件（results list / results remove）或调整 resultByteLimit。', { phase: 'precondition', outcome: 'not_dispatched' });
-    const mine = principal.admin ? 0 : this.state.principalResultBytes(principal.id, principal.submissionScope) + (this.pendingByPrincipal.get(principal.id) ?? 0), ownLimit = Math.max(Math.min(limit, 65536), Math.floor(limit / 4));
-    if (!principal.admin && mine + size > ownLimit) throw new BrowserError('RESULT_QUOTA', `此客户端保存的结果文件已达配额（${ownLimit} 字节）。请由管理员清理其旧结果（results list / results remove）；其他客户端不受影响。`, { phase: 'precondition', outcome: 'not_dispatched' });
-    this.pendingResultBytes += size; if (!principal.admin) this.pendingByPrincipal.set(principal.id, (this.pendingByPrincipal.get(principal.id) ?? 0) + size);
+    const globalCap = principal.admin ? limit : limit - Math.floor(limit / 10);
+    const ownCap = Math.max(Math.min(limit, 65536), Math.floor(limit / 4));
+    const quotaKey = principal.submissionScope ?? principal.id;
+    const pendingMine = () => principal.admin ? 0 : (this.pendingByPrincipal.get(quotaKey) ?? 0);
+    const globalError = () => new BrowserError('RESULT_QUOTA', principal.admin ? '结果文件已达到配置容量。请管理结果文件或调整 resultByteLimit；诊断中的 untrackedResultBytes 表示未登记的崩溃残留。' : '结果文件已接近配置容量，剩余部分保留给管理员。请通知管理员清理结果文件（results list / results remove）或调整 resultByteLimit。', { phase: 'precondition', outcome: 'not_dispatched' });
+    const ownError = () => new BrowserError('RESULT_QUOTA', `此客户端保存的结果文件已达配额（${ownCap} 字节）。请由管理员清理其旧结果（results list / results remove）；其他客户端不受影响。`, { phase: 'precondition', outcome: 'not_dispatched' });
+    // 非管理员主体：总量留 1/10 给管理员，单个主体最多占 1/4；达到配额时按时间顺序淘汰已登记的旧结果，管理员结果不由非管理员淘汰。
+    await this.withSaveLock(async () => {
+      // 淘汰前先确认腾空可淘汰项后装得下，避免把旧结果清光后仍然保存失败。
+      if (!principal.admin && pendingMine() + size > ownCap) throw ownError();
+      const floor = (principal.admin ? 0 : this.state.adminResultBytes()) + this.untrackedResultBytes + this.pendingResultBytes;
+      if (floor + size > globalCap) throw globalError();
+      if (!principal.admin) {
+        const mine = this.state.principalResultBytes(principal.id, principal.submissionScope) + pendingMine();
+        if (mine + size > ownCap) await this.evictArtifacts({ kind: 'principal', principalId: principal.id, stableScope: principal.submissionScope }, mine + size - ownCap);
+        if (this.state.principalResultBytes(principal.id, principal.submissionScope) + pendingMine() + size > ownCap) throw ownError();
+      }
+      const used = this.state.resultBytes() + this.untrackedResultBytes + this.pendingResultBytes;
+      if (used + size > globalCap) await this.evictArtifacts(principal.admin ? { kind: 'all' } : { kind: 'nonAdmin' }, used + size - globalCap);
+      if (this.state.resultBytes() + this.untrackedResultBytes + this.pendingResultBytes + size > globalCap) throw globalError();
+      this.pendingResultBytes += size;
+      if (!principal.admin) this.pendingByPrincipal.set(quotaKey, pendingMine() + size);
+    });
     try {
       const artifactId = randomUUID(); const folder = path.join(this.config.dataDir, 'results');
       await mkdir(folder, { recursive: true });
@@ -806,7 +856,7 @@ export class BrowserService {
       try {
         const handle = await open(file, 'wx', 0o600); created = true;
         try { await handle.writeFile(content); } finally { await handle.close(); }
-        this.state.addArtifact(artifactId, profileId, owner, extension, size);
+        this.state.addArtifact(artifactId, profileId, owner, extension, size, principal.admin);
       } catch (error) {
         if (created) try { await rm(file, { force: true }); } catch { this.untrackedResultBytes += await stat(file).then(item => item.size, () => size); }
         throw error;
@@ -815,7 +865,7 @@ export class BrowserService {
       return { artifactId, filename: path.basename(file), ...(principal.admin ? { path: file } : {}) };
     } finally {
       this.pendingResultBytes -= size;
-      if (!principal.admin) { const left = (this.pendingByPrincipal.get(principal.id) ?? size) - size; if (left > 0) this.pendingByPrincipal.set(principal.id, left); else this.pendingByPrincipal.delete(principal.id); }
+      if (!principal.admin) { const left = (this.pendingByPrincipal.get(quotaKey) ?? size) - size; if (left > 0) this.pendingByPrincipal.set(quotaKey, left); else this.pendingByPrincipal.delete(quotaKey); }
     }
   }
 

@@ -18,6 +18,9 @@ export interface OperationRecord {
   detail?: Record<string, unknown>;
 }
 
+export interface ArtifactEntry { id: string; extension: string; size: number }
+const ADMIN_ARTIFACT = "(is_admin=1 OR owner='admin' OR substr(owner,1,6)='admin:')";
+const NON_ADMIN_ARTIFACT = "(is_admin=0 AND owner!='admin' AND substr(owner,1,6)!='admin:')";
 // 任务去重收据：通常保留 30 天；容量吃紧时只回收超过 24 小时保护期的最旧收据（远长于合理的断线重试窗口）。
 // 非管理员主体各自有上限，并给管理员保留一部分容量，单个客户端不能把所有带 submissionId 的任务堵死。
 const RECEIPT_RETENTION_MS = 30 * 24 * 3600 * 1000, RECEIPT_PROTECTED_MS = 24 * 3600 * 1000;
@@ -85,6 +88,11 @@ export class StateStore {
     if (!this.db.prepare('PRAGMA table_info(clients)').all().some(column => column.name === 'advanced_tools')) this.db.exec('ALTER TABLE clients ADD COLUMN advanced_tools INTEGER NOT NULL DEFAULT 0');
     // 同理：旧版写入时这一列留空，不影响它读写，所以也不抬高状态格式。
     if (!this.db.prepare('PRAGMA table_info(operations)').all().some(column => column.name === 'detail')) this.db.exec('ALTER TABLE operations ADD COLUMN detail TEXT');
+    if (!this.db.prepare('PRAGMA table_info(artifacts)').all().some(column => column.name === 'is_admin')) {
+      this.db.exec('ALTER TABLE artifacts ADD COLUMN is_admin INTEGER NOT NULL DEFAULT 0');
+      this.db.exec("UPDATE artifacts SET is_admin=1 WHERE owner='admin' OR substr(owner,1,6)='admin:'");
+    }
+    this.db.exec('CREATE INDEX IF NOT EXISTS artifacts_age ON artifacts(created_at)');
     // 上次进程在发送前已落盘、但没有收到确定结果的操作，绝不当成未执行。
     this.db.prepare("UPDATE operations SET state='unknown',error_code='SERVICE_RESTARTED',finished_at=? WHERE state='running'").run(new Date().toISOString());
     this.workflowStore = new WorkflowStore(this.db);
@@ -311,19 +319,33 @@ export class StateStore {
   archiveWorkflow(id: string, profileId: string, expectedRevision: string, archived: boolean) { return this.workflowStore.archive(id, profileId, expectedRevision, archived); }
   workflowRevision(id: string, revision: string) { return this.workflowStore.revision(id, revision); }
   removeWorkflow(id: string, profileId: string, expectedRevision: string) { return this.workflowStore.remove(id, profileId, expectedRevision); }
-  addArtifact(id: string, profileId: string | undefined, owner: string, extension: string, size: number) {
-    this.db.prepare('INSERT INTO artifacts(id,profile_id,owner,extension,size,created_at) VALUES(?,?,?,?,?,?)')
-      .run(id, profileId ?? null, owner, extension, size, new Date().toISOString());
+  addArtifact(id: string, profileId: string | undefined, owner: string, extension: string, size: number, admin = false) {
+    this.db.prepare('INSERT INTO artifacts(id,profile_id,owner,extension,size,created_at,is_admin) VALUES(?,?,?,?,?,?,?)')
+      .run(id, profileId ?? null, owner, extension, size, new Date().toISOString(), admin ? 1 : 0);
   }
   artifact(id: string) { return this.db.prepare('SELECT profile_id AS profileId,owner,extension,size FROM artifacts WHERE id=?').get(id); }
   resultBytes() { return Number(this.db.prepare('SELECT COALESCE(SUM(size),0) AS bytes FROM artifacts').get()?.bytes); }
+  adminResultBytes() { return Number(this.db.prepare(`SELECT COALESCE(SUM(size),0) AS bytes FROM artifacts WHERE ${ADMIN_ARTIFACT}`).get()?.bytes); }
+  private principalPrefixes(principalId: string, stableScope?: string) {
+    return [principalId, ...(stableScope && stableScope !== principalId ? [stableScope] : [])].map(item => item + ':');
+  }
   // 结果的 owner 约定以“<主体 id>:”开头（HTTP、远程和任务调用都如此），按此前缀把结果归到提交者名下做配额。
   // 远程主体的直接调用以跨重连稳定的 submissionScope 作 owner 前缀，它的任务仍以当前连接的主体 id 为前缀；两个前缀互不相交，一起计入。
   principalResultBytes(principalId: string, stableScope?: string) {
-    const prefixes = [principalId, ...(stableScope && stableScope !== principalId ? [stableScope] : [])].map(item => item + ':');
-    return prefixes.reduce((sum, prefix) => sum + Number(this.db.prepare('SELECT COALESCE(SUM(size),0) AS bytes FROM artifacts WHERE substr(owner,1,?)=?').get(prefix.length, prefix)?.bytes), 0);
+    return this.principalPrefixes(principalId, stableScope).reduce((sum, prefix) => sum + Number(this.db.prepare('SELECT COALESCE(SUM(size),0) AS bytes FROM artifacts WHERE substr(owner,1,?)=?').get(prefix.length, prefix)?.bytes), 0);
   }
-  listArtifacts() { return this.db.prepare('SELECT id,profile_id AS profileId,extension,size,created_at AS createdAt FROM artifacts ORDER BY created_at DESC LIMIT 1000').all(); }
+  oldestArtifacts(scope: { kind: 'all' } | { kind: 'nonAdmin' } | { kind: 'principal'; principalId: string; stableScope?: string }, limit = 200): ArtifactEntry[] {
+    let sql: string, parameters: Array<string | number>;
+    if (scope.kind === 'all') { sql = 'SELECT id,extension,size FROM artifacts ORDER BY created_at ASC,rowid ASC LIMIT ?'; parameters = [limit]; }
+    else if (scope.kind === 'nonAdmin') { sql = `SELECT id,extension,size FROM artifacts WHERE ${NON_ADMIN_ARTIFACT} ORDER BY created_at ASC,rowid ASC LIMIT ?`; parameters = [limit]; }
+    else {
+      const prefixes = this.principalPrefixes(scope.principalId, scope.stableScope);
+      sql = `SELECT id,extension,size FROM artifacts WHERE (${prefixes.map(() => 'substr(owner,1,?)=?').join(' OR ')}) AND ${NON_ADMIN_ARTIFACT} ORDER BY created_at ASC,rowid ASC LIMIT ?`;
+      parameters = [...prefixes.flatMap(prefix => [prefix.length, prefix]), limit];
+    }
+    return this.db.prepare(sql).all(...parameters).map(row => ({ id: String(row.id), extension: String(row.extension), size: Number(row.size) }));
+  }
+  listArtifacts() { return this.db.prepare('SELECT id,profile_id AS profileId,extension,size,created_at AS createdAt FROM artifacts ORDER BY created_at DESC,rowid DESC LIMIT 1000').all(); }
   removeArtifact(id: string) { this.db.prepare('DELETE FROM artifacts WHERE id=?').run(id); }
 
   private row(row: Record<string, unknown> | undefined): OperationRecord | undefined {
