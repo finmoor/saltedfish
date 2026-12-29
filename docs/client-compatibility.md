@@ -7,7 +7,7 @@
 ## 通用规则
 
 - `/mcp` 只接受服务同机连接；其他电脑返回 HTTP 403 `MCP_LOCAL_ONLY`。Chrome 扩展可以位于其他电脑。
-- Linux npm 用户级接入默认写 HTTP 配置；Windows 和项目级配置使用固定 stdio launcher。Claude Desktop 始终使用 stdio。
+- Linux 和开着开机启动的 Windows，npm 用户级接入写 HTTP 配置；其余情况和项目级配置使用固定 stdio launcher。Claude Desktop 始终使用 stdio。
 - 每个客户端使用独立授权。配置和备份含凭据，应当私有保管。
 - 接入保留原禁用状态。文件里有连接不等于连接已经启用。
 - 自定义配置用 `--config FILE`，项目配置用 `--project DIR`，均为绝对路径且一次一个客户端。向导不修改客户端启动参数，需确认客户端确实加载该文件。

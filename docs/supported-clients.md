@@ -15,7 +15,7 @@ SaltedFish 支持以下八种客户端。接入向导只合并 `saltedfish` 这�
 | CodeBuddy（`codebuddy`） | 用户或项目 JSONC；HTTP 或 stdio | 支持 `mcp__saltedfish__*` 规则；项目首次启用仍需确认 |
 | WorkBuddy（`workbuddy`） | 用户级严格 JSON；HTTP 或 stdio | 在应用内批准，配置更新后可能需要重新批准 |
 
-Linux npm 用户级自动接入默认使用 HTTP，Claude Desktop 除外。Windows 和项目级自动接入使用固定 stdio launcher，避免将令牌写进可能入库的项目文件。手动使用管理页生成的配置时，按客户端支持的传输导入。
+Linux 和开着开机启动的 Windows，npm 用户级自动接入使用 HTTP，令牌写在客户端配置里，别把这些文件发出去或同步到仓库；Claude Desktop 除外。macOS、关掉开机启动的 Windows 和项目级自动接入使用固定 stdio launcher，项目文件里不写令牌。手动使用管理页生成的配置时，按客户端支持的传输导入。
 
 `claude` 始终指 Claude Code，不是 Claude Desktop。详细路径、格式和重载步骤见[客户端配置与兼容性](client-compatibility.md)。
 

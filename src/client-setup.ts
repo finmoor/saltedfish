@@ -18,6 +18,7 @@ import { savedCredential } from './client-credentials.js';
 import { BrowserError } from './shared.js';
 import { loadConfig, type Config } from './config.js';
 import { serviceAgentUrl } from './service-network.js';
+import { windowsAutostartState } from './windows-autostart.js';
 import { z } from 'zod';
 
 export { clientLabels, setupClients, type SetupClient } from './client-types.js';
@@ -171,8 +172,13 @@ export class ClientSetup {
       const env = client === 'opencode' ? current.environment : current.env;
       return !currentUrl && commandPath(command) === commandPath(item.command) && same(args || [], item.args) && same(withoutRevision(env), withoutRevision(item.env));
     };
-    // 升级前写的 launcher 入口还能用，也算这次安装的，下次升级或接入时换成 HTTP。
-    const matches = matchesEntry(expected) || ('url' in expected && !this.options.entries?.[client] && matchesEntry(await this.stdioEntry(client)));
+    // 另一种传输的入口也算这次安装的：升级前写的 launcher、开关开机启动前写的那种，下次刷新或接入时换过来。
+    const other = async () => {
+      if (this.options.entries?.[client]) return false;
+      const stdio = await this.stdioEntry(client);
+      return 'url' in expected ? matchesEntry(stdio) : this.httpCapable(client, selection, stdio) && matchesEntry(await this.httpEntry(stdio));
+    };
+    const matches = matchesEntry(expected) || await other();
     if (!matches || current.env_vars?.length || current.env_http_headers || current.bearer_token_env_var || current.cwd) return { connection: 'other_config', format, note: '已有另一个 SaltedFish 连接，预览后决定是否更新' };
     const permission = name === MCP_NAME ? browserPermission : legacyBrowserPermission;
     // pi 默认不逐次确认工具调用，接入就等于信任；pi-mcp-adapter 的 approveTools 归用户自己管。
@@ -296,8 +302,17 @@ export class ClientSetup {
       if (client === 'claude-desktop' && 'url' in entry) throw new BrowserError('CLIENT_TRANSPORT_UNSUPPORTED', 'Claude Desktop 本地配置只接受 stdio 启动入口。');
       return entry;
     }
-    const entry = await this.stdioEntry(client, create), transport = this.options.localTransport ?? (process.platform === 'linux' ? 'http' : 'stdio');
-    return client !== 'claude-desktop' && transport === 'http' && !selection.projectDirectory && path.basename(entry.args[0] ?? '') === 'launcher.mjs' ? this.httpEntry(entry) : entry;
+    const entry = await this.stdioEntry(client, create);
+    return this.httpCapable(client, selection, entry) && await this.localTransport(entry) === 'http' ? this.httpEntry(entry) : entry;
+  }
+  private httpCapable(client: SetupClient, selection: SetupSelection, entry: ClientEntry) { return client !== 'claude-desktop' && !selection.projectDirectory && path.basename(entry.args[0] ?? '') === 'launcher.mjs'; }
+  // HTTP 不会替 Agent 拉起服务，所以 Windows 上开着开机启动才用；macOS 没有开机启动，一直用 launcher。
+  private transportCache?: { expires: number; value: Promise<'http' | 'stdio'> };
+  private localTransport(entry: ClientEntry) {
+    if (this.options.localTransport) return this.options.localTransport;
+    if (process.platform !== 'win32') return process.platform === 'linux' ? 'http' : 'stdio';
+    if (!this.transportCache || this.transportCache.expires < Date.now()) this.transportCache = { expires: Date.now() + 5000, value: windowsAutostartState(path.dirname(entry.args[0]!)).then(state => state === 'on' ? 'http' : 'stdio', () => 'stdio') };
+    return this.transportCache.value;
   }
   private async httpEntry(entry: ClientEntry): Promise<SetupEntry> {
     const config = await loadConfig(this.config.dataDir);

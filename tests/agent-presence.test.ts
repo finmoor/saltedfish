@@ -6,7 +6,7 @@ import path from 'node:path';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import { StreamableHTTPClientTransport } from '@modelcontextprotocol/sdk/client/streamableHttp.js';
-import { AgentPresence, AGENT_SESSION_TTL_MS, stdioOwner, stdioSessionId } from '../src/agent-presence.js';
+import { AgentPresence, AGENT_SESSION_TTL_MS, stdioOwner, stdioSessionId ,SESSIONS_PER_AGENT} from '../src/agent-presence.js';
 import { bridgeToken, type Principal } from '../src/auth.js';
 import { CAPABILITY } from '../src/shared.js';
 import { fixture, fakeProfile, freePort, FAKE_CAPABILITIES } from './helpers.js';
@@ -62,7 +62,7 @@ test('会话绑定调用者和owner，有界；profile只显示自己的活动�
  const rows=presence.snapshot([grant(a),grant(b)],[{profileId:'A',tabId:5,owner:'a:mcp:1',expires:Date.now()+1000},{profileId:'B',tabId:6,owner:'b:mcp:2',expires:Date.now()+1000}],'A');
  assert.equal(rows.length,1);assert.equal(rows[0]!.tabs[0]!.claimed,true);assert.equal(rows[0]!.tabs[0]!.operation,'chrome_action');assert.ok(!JSON.stringify(rows).includes('chrome_evaluate'));stop();
  const global=presence.observe(a,'a:mcp:1','chrome_profiles');assert.equal(presence.snapshot([grant(a)],[],'A')[0]!.activeOperations,0);assert.equal(presence.snapshot([grant(a)],[])[0]!.activeOperations,1);global();
- for(let i=0;i<15;i++)presence.heartbeat(a,{sessionId:randomUUID(),owner:`a:${i}`});assert.throws(()=>presence.heartbeat(a,{sessionId:randomUUID(),owner:'a:overflow'}),{code:'AGENT_SESSION_CAPACITY'});
+ for(let i=0;i<SESSIONS_PER_AGENT-1;i++)presence.heartbeat(a,{sessionId:randomUUID(),owner:`a:${i}`});assert.throws(()=>presence.heartbeat(a,{sessionId:randomUUID(),owner:'a:overflow'}),{code:'AGENT_SESSION_CAPACITY'});
 });
 
 test('扩展Agent目录只读且绑定在线profile/instance，普通凭据无权读取全目录',async()=>{

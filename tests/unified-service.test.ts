@@ -149,3 +149,11 @@ test('高级工具开关：每个 Agent 一份，改完新会话生效，只影�
   const missing=await fetch(`${base}/clients/${randomUUID()}`,{method:'PATCH',headers:admin,body:JSON.stringify({advancedTools:true})});assert.deepEqual(await missing.json(),{updated:false,advancedTools:true});
  }finally{await f.cleanup();}
 });
+
+test('一份凭据同时开 40 个会话、各带常驻推送流，照样能调用工具',async t=>{
+ const f=await fresh();t.after(()=>f.cleanup());const agent=f.service.state.createClient('claude','*');
+ const clients:Client[]=[];t.after(()=>Promise.all(clients.map(client=>client.close())));
+ for(let i=0;i<40;i++){const client=new Client({name:'many',version:'1'});await client.connect(new StreamableHTTPClientTransport(new URL(`http://127.0.0.1:${f.config.port}/mcp`),{requestInit:{headers:{Authorization:'Bearer '+agent.token}}}));clients.push(client);}
+ const results=await Promise.all([clients[0]!,clients[31]!,clients[39]!].map(client=>client.callTool({name:'chrome_profiles',arguments:{}})));
+ for(const result of results)assert.ok(!result.isError);
+});

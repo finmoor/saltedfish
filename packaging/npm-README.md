@@ -14,7 +14,7 @@ saltedfish install
 saltedfish dashboard
 ~~~
 
-`install` 启动服务、接入检测到的本机 Agent（`--no-connect` 跳过，之后随时可以 `saltedfish connect`）。Linux 服务器要开机自动启动，安装时选上，或之后运行 `saltedfish autostart on`。
+`install` 启动服务、接入检测到的本机 Agent（`--no-connect` 跳过，之后随时可以 `saltedfish connect`）。Windows 默认登录后自动启动服务，不要就运行 `saltedfish autostart off`；Linux 服务器要开机自动启动，安装时选上，或之后运行 `saltedfish autostart on`。
 
 在管理页的“浏览器”里给每个 Chrome 配置生成配对码。然后在 `chrome://extensions` 开启开发者模式、点“加载已解压的扩展程序”，按 Chrome 在哪台电脑选文件夹：
 

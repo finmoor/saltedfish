@@ -3,6 +3,7 @@ import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { ensureService, exists, pause, stopPath } from './npm-runtime.js';
+import { disableWindowsAutostart, enableWindowsAutostart, windowsAutostartState } from './windows-autostart.js';
 
 const UNIT = 'saltedfish.service';
 export interface AutostartHost { system: boolean; directory: string; userHome: string; node: string; supported(): Promise<boolean>; systemctl(...args: string[]): Promise<string>; linger(): Promise<void> }
@@ -39,13 +40,17 @@ async function installedUnit(home: string, host: AutostartHost) {
   return { file, current };
 }
 // other：单元属于这台电脑上的另一个安装，开机起来的不是这一个，这里也改不了。
-export async function autostartState(home: string, host = autostartHost()) {
+export async function autostartState(home: string, host?: AutostartHost) {
+  if (!host && process.platform === 'win32') return windowsAutostartState(home);
+  host ??= autostartHost();
   if (!await host.supported()) return 'unsupported' as const;
   const unit = await readFile(path.join(host.directory, UNIT), 'utf8').catch(() => undefined);
   if (unit !== undefined && !ownedBy(home, unit)) return 'other' as const;
   return await host.systemctl('is-enabled', UNIT).then(output => output.trim() === 'enabled', () => false) ? 'on' as const : 'off' as const;
 }
-export async function enableAutostart(home: string, host = autostartHost()) {
+export async function enableAutostart(home: string, host?: AutostartHost) {
+  if (!host && process.platform === 'win32') { await enableWindowsAutostart(home); return undefined; }
+  host ??= autostartHost();
   if (!await host.supported()) throw new Error('这台电脑没有 systemd，要开机启动就把 saltedfish start 加到自己的启动脚本里。');
   const { file, current } = await installedUnit(home, host), unit = autostartUnit(home, host);
   if (current !== unit) {
@@ -56,7 +61,9 @@ export async function enableAutostart(home: string, host = autostartHost()) {
   if (host.system) return undefined;
   return host.linger().then(() => undefined, () => `要在不登录时也启动，运行 sudo loginctl enable-linger ${os.userInfo().username}。`);
 }
-export async function disableAutostart(home: string, host = autostartHost()) {
+export async function disableAutostart(home: string, host?: AutostartHost) {
+  if (!host && process.platform === 'win32') return disableWindowsAutostart(home);
+  host ??= autostartHost();
   if (!await host.supported()) return;
   const { file, current } = await installedUnit(home, host);
   if (current === undefined) return;

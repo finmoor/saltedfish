@@ -4,6 +4,7 @@ import type { Server } from 'node:net';
 import { execFile, spawn } from 'node:child_process';
 import { promisify } from 'node:util';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import os from 'node:os';
 import { z } from 'zod';
 import { VERSION, STATE_VERSION } from './version.js';
@@ -34,7 +35,8 @@ export const removeFile = (file: string) => retryFile(()=>rm(file,{force:true}))
 export const renameFile = (from: string, to: string) => retryFile(()=>rename(from,to));
 export const exists = async (file: string) => { try { await retryFile(()=>access(file)); return true; } catch (e) { if ((e as NodeJS.ErrnoException).code === 'ENOENT') return false; throw e; } };
 export const readJson = async (file: string) => JSON.parse((await retryFile(()=>readFile(file,'utf8'))).replace(/^\uFEFF/, ''));
-export function defaultHome() { return process.env.SALTEDFISH_HOME || (process.platform === 'win32' ? path.join(process.env.LOCALAPPDATA || path.join(os.homedir(),'AppData/Local'),'SaltedFish/npm') : path.join(process.env.XDG_DATA_HOME || path.join(os.homedir(),'.local/share'),'saltedfish')); }
+export const windowsHome=()=>path.join(process.env.LOCALAPPDATA || path.join(os.homedir(),'AppData/Local'),'SaltedFish/npm');
+export function defaultHome() { return process.env.SALTEDFISH_HOME || (process.platform === 'win32' ? windowsHome() : path.join(process.env.XDG_DATA_HOME || path.join(os.homedir(),'.local/share'),'saltedfish')); }
 export function dataPath(home: string, role: Role) { return path.join(home,'data',role); }
 export function runPath(home: string, role: Role) { return path.join(home,'run',`${role}.json`); }
 export function stopPath(home: string, role: Role) { return path.join(home,'run',`${role}.stopped`); }
@@ -274,9 +276,10 @@ export async function stageRelease(home: string, source: string) {
   } finally { await retryFile(()=>rm(staging,{recursive:true,force:true})); } // staging 由本函数在已校验 home 内创建。
   return manifest;
 }
+// launcher 在自己的进程里运行当前版本，不另起进程：每个 stdio 会话都常驻一份。
 // 固定 launcher 是 AI 客户端配置里的稳定入口，内容升级只能经受控迁移：只替换历史上发布过的已知内容（SHA-256 白名单），用户改过的仍拒绝覆盖。
 // 维护标记存在时，launcher 在委派给任何版本之前就退出，所以这里的文案必须自己说清阶段、是否仍在进行，以及唯一的出口 recover-lock。
-const launcherSource=`import{readFile,access}from'node:fs/promises';import{spawn}from'node:child_process';import path from'node:path';import{fileURLToPath}from'node:url';
+const launcherSource=`import{readFile,access}from'node:fs/promises';import path from'node:path';import{fileURLToPath,pathToFileURL}from'node:url';
 const home=path.dirname(fileURLToPath(import.meta.url));
 async function notice(){let m;try{m=JSON.parse((await readFile(path.join(home,'maintenance'),'utf8')).replace(/^\\uFEFF/,''));}catch{}
 if(!m||typeof m!=='object')return'SaltedFish 有未完成的升级/维护事务。运行 saltedfish recover-lock 核查恢复后再重连 MCP；saltedfish status 可查看详情。';
@@ -284,9 +287,12 @@ let up=false;try{process.kill(m.pid,0);up=true;}catch(e){up=e.code==='EPERM';}
 const detail='阶段 '+m.phase+(m.before&&m.after?'，'+m.before.version+' → '+m.after.version:'')+(m.createdAt?'，始于 '+m.createdAt:'');
 if(up&&Date.now()-Date.parse(m.createdAt)<6e5)return'SaltedFish 正在升级（'+detail+'）。请稍后重连；超过几分钟仍无变化时运行 saltedfish recover-lock 核查恢复。';
 return'SaltedFish 有未完成的升级/维护事务（'+detail+'），'+(up?'已长时间没有进展':'发起它的管理进程已退出')+'。运行 saltedfish recover-lock 核查恢复后再重连 MCP。';}
-try{let pending=true;try{await access(path.join(home,'maintenance'));}catch(e){if(e.code==='ENOENT')pending=false;}if(pending)throw new Error(await notice());const s=JSON.parse(await readFile(path.join(home,'active.json'),'utf8'));if(s.product!=='saltedfish-npm'||!/^\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.-]+)?$/.test(s.version))throw new Error('SaltedFish 版本标记无效');const p=spawn(process.execPath,[path.join(home,'versions',s.version,'dist/npm-cli.js'),...process.argv.slice(2),'--home',home],{stdio:'inherit',windowsHide:true});p.on('error',e=>{console.error(e.message);process.exitCode=1;});p.on('exit',(code)=>process.exit(code??1));for(const sig of['SIGTERM','SIGINT'])process.on(sig,()=>p.kill(sig));}catch(e){console.error(e.message);process.exitCode=1;}
+try{let pending=true;try{await access(path.join(home,'maintenance'));}catch(e){if(e.code==='ENOENT')pending=false;}if(pending)throw new Error(await notice());const s=JSON.parse(await readFile(path.join(home,'active.json'),'utf8'));if(s.product!=='saltedfish-npm'||!/^\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.-]+)?$/.test(s.version))throw new Error('SaltedFish 版本标记无效');const entry=path.join(home,'versions',s.version,'dist/npm-cli.js');process.argv=[process.execPath,entry,...process.argv.slice(2),'--home',home];await import(pathToFileURL(entry).href);}catch(e){console.error(e.message);process.exitCode=1;}
 `;
-const legacyLauncherHashes=new Set(['e0aee57ed0723b7fcd89b46b2a9bc49ca4065ec9269fa8c717615dc41e568f53']); // beta.16–beta.21 发布的 launcher。
+const legacyLauncherHashes=new Set([
+  'e0aee57ed0723b7fcd89b46b2a9bc49ca4065ec9269fa8c717615dc41e568f53', // beta.16–beta.21
+  'd140f0563d08c46c6e3cdd291cdb64a99e95b154d43544d6bf6cfc419e896a22', // 到 0.3.41：另起进程运行 npm-cli.js
+]);
 export async function writeLauncher(home: string): Promise<'created'|'current'|'updated'> {
   const file=path.join(home,'launcher.mjs');
   if(await exists(file)) {
@@ -307,6 +313,12 @@ export async function runCore(home: string, role: Role, args: string[], capture=
   child.stdout?.on('data',c=>stdout=(stdout+c).slice(-1024*1024));child.stderr?.on('data',c=>stderr=(stderr+c).slice(-16000));
   const code=await new Promise<number|null>((resolve,reject)=>{child.once('error',reject);child.once('close',resolve);});
   if(code!==0)throw new Error(capture?stderr.trim().slice(-3000)||`命令失败 (${code})`:`命令失败 (${code})`);return stdout;
+}
+// MCP 入口常驻，在当前进程里运行，不像 runCore 那样另起一个。
+export async function runCoreHere(home: string, args: string[]) {
+  const entry=path.join(releasePath(home,(await active(home)).version),'dist/cli.js');
+  Object.assign(process.env,coreEnv(home,'local'));process.argv=[process.execPath,entry,...args];
+  await import(pathToFileURL(entry).href);
 }
 export async function runningRecord(home: string, role: Role) { const file=runPath(home,role);let value:unknown;try{value=await readJson(file);}catch(e){if((e as NodeJS.ErrnoException).code==='ENOENT')return undefined;throw e;}const record=Running.parse(value);if(record.home!==home||record.role!==role)throw new Error('服务管理记录属于其他安装或类型，未操作进程。');return record; }
 export async function control(record: z.infer<typeof Running>, action: 'status'|'stop', force=false): Promise<any> {

@@ -6,6 +6,7 @@ import {createBrowserMcp} from './mcp.js';
 import type {BrowserService} from './service.js';
 import type {Principal} from './auth.js';
 import {BrowserError,NOT_DISPATCHED} from './shared.js';
+import {SESSIONS_PER_AGENT} from './agent-presence.js';
 import {parseRemoteMachineReport,normalizePeerAddress,REMOTE_MACHINE_HEADER,type RemoteAgentSourceValue} from './remote-protocol.js';
 
 type Session={transport:StreamableHTTPServerTransport;mcp:ReturnType<typeof createBrowserMcp>;principal:Principal;owner:string;id:string;initialized:boolean;clientInfo?:{name:string;version?:string};source:RemoteAgentSourceValue;local:boolean;touched:number;active:number;streams:number;streamClosedAt?:number};
@@ -53,7 +54,8 @@ export class HttpMcp {
       if(!['POST','GET','DELETE'].includes(request.method||''))return json(response,405,'METHOD_NOT_ALLOWED');
       const token=(request.headers.authorization||'').replace(/^Bearer /,'');const principal=this.service.state.authenticate(token);
       if(!principal)return json(response,401,'UNAUTHORIZED');
-      const own=this.requestsByPrincipal.get(principal.id)||0;if(this.active>=128||own>=32)return json(response,429,'MCP_BUSY');this.active++;this.requestsByPrincipal.set(principal.id,own+1);response.once('close',()=>{this.active--;const left=(this.requestsByPrincipal.get(principal.id)||1)-1;if(left)this.requestsByPrincipal.set(principal.id,left);else this.requestsByPrincipal.delete(principal.id);});
+      // GET 是会话常驻的推送流，SDK 限制每个会话一条，数量由会话上限管；算进并发的话，会话一多就没名额调工具了。
+      const own=this.requestsByPrincipal.get(principal.id)||0;if(request.method!=='GET'){if(this.active>=128||own>=32)return json(response,429,'MCP_BUSY');this.active++;this.requestsByPrincipal.set(principal.id,own+1);response.once('close',()=>{this.active--;const left=(this.requestsByPrincipal.get(principal.id)||1)-1;if(left)this.requestsByPrincipal.set(principal.id,left);else this.requestsByPrincipal.delete(principal.id);});}
       const parsed=request.method==='POST'?await body(request):undefined;
       const fresh=this.service.state.authenticate(token);if(!fresh||signature(fresh)!==signature(principal))return json(response,401,'UNAUTHORIZED');
       const sessionId=request.headers['mcp-session-id'];let entry=typeof sessionId==='string'?this.sessions.get(sessionId):undefined;
@@ -63,7 +65,7 @@ export class HttpMcp {
         const resumed=typeof sessionId==='string'&&request.method!=='DELETE'&&SESSION_ID.test(sessionId)?sessionId:undefined;
         if(sessionId&&!resumed)return json(response,404,'SESSION_NOT_FOUND');
         if(!resumed&&(request.method!=='POST'||!isInitializeRequest(parsed)))return json(response,400,'INITIALIZE_REQUIRED');
-        if(this.sessions.size+this.creating.size>=64||[...this.sessions.values(),...this.creating].filter(s=>s.principal.id===principal.id).length>=16)return json(response,429,'SESSION_CAPACITY');
+        if(this.sessions.size+this.creating.size>=256||[...this.sessions.values(),...this.creating].filter(s=>s.principal.id===principal.id).length>=SESSIONS_PER_AGENT)return json(response,429,'SESSION_CAPACITY');
         const id=resumed??randomUUID(),owner='mcp-http:'+id;let created:Session;
         const transport=new StreamableHTTPServerTransport({sessionIdGenerator:()=>id,enableJsonResponse:true,onsessioninitialized:id=>{this.creating.delete(created);this.sessions.set(id,created);}});
         const mcp=createBrowserMcp(async(name,args,signal)=>{const current=this.service.state.authenticate(token);if(!current||signature(current)!==signature(principal))throw new BrowserError('CLIENT_REVOKED','Agent授权已撤销或变化，指令未派发。',NOT_DISPATCHED);created.active++;try{return await this.service.invoke(name,args,principal.id+':'+owner,current,undefined,Infinity,signal);}finally{created.active--;created.touched=Date.now();this.heartbeat(created);}},{initialized:client=>{created.initialized=true;created.clientInfo=client;this.heartbeat(created);},closed:()=>this.forget(created)},{advancedTools:principal.advancedTools});

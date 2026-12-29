@@ -56,7 +56,7 @@ npm run test:ui
 | `src/status-text.ts` | status、doctor、start/stop/restart、desktop 在终端里给人看的几行；管道和脚本照旧拿 JSON |
 | `src/management-lock.ts` / `state-compatibility.ts` | 安装管理专用互斥；只读数据格式标记，挡住不兼容降级 |
 | `src/npm-update.ts` | `upgrade` 查新版并用当前 Node 的 npm 装回原目录 |
-| `src/autostart.ts` | Linux 开机启动：写 systemd 单元，只在开机拉一次服务 |
+| `src/autostart.ts` / `windows-autostart.ts` | 开机启动，只拉一次服务：Linux 写 systemd 单元；Windows 写 Run 项，开着它客户端才走 HTTP |
 | `src/background-launch.ts` / `background-relay.ts` | 启动后台服务；Windows 经 WMI 和中转进程脱离启动它的会话 |
 | `src/http-server.ts` / `src/auth.ts` | localhost 管理与 RPC、鉴权、管理页会话与一次性登录码、桥接握手 v2 服务端 |
 | `src/upload-policy.ts` / `output-files.ts` | 非管理员上传、savePath、下载导出共用的路径检查：只拒绝数据目录和 UNC（realpath 比对，防联接与短名绕进去）；结果写成文件 |

@@ -116,3 +116,16 @@ test('Windows 和开发入口保持 stdio', () => installed(async ({ stdio, setu
   await connect(setup, 'claude');
   assert.deepEqual((await claudeEntry(home)).args, ['/repo/dist/cli.js', 'mcp']);
 }));
+
+test('关掉开机启动后刷新：HTTP 换回 launcher，不留地址和令牌', () => installed(async ({ setup, stdio, home, entry }) => {
+  for (const client of ['codex', 'opencode', 'claude'] as const) await connect(setup, client);
+  assert.equal((await stdio.inspect('claude')).connection, 'configured', 'HTTP 入口算这次安装的');
+  const result = await stdio.refreshCatalogs();
+  assert.deepEqual(result.skipped, []); assert.equal(result.completed.length, 3);
+  const claude = await claudeEntry(home); assert.deepEqual(claude.args, entry.args); assert.equal(claude.url, undefined); assert.equal(claude.headers, undefined);
+  const codex = parseCodex(await readFile(files(home).codex, 'utf8')).mcp_servers.saltedfish;
+  assert.deepEqual(codex.args, entry.args); assert.equal(codex.url, undefined); assert.equal(codex.http_headers, undefined);
+  const opencode = parse(await readFile(files(home).opencode, 'utf8')).mcp.servers.saltedfish;
+  assert.deepEqual(opencode.command, [entry.command, ...entry.args]); assert.equal(opencode.url, undefined); assert.equal(opencode.headers, undefined);
+  for (const file of Object.values(files(home))) assert.ok(!(await readFile(file, 'utf8')).includes('agent-secret'));
+}));

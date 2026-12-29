@@ -3,6 +3,8 @@ import { BrowserError, NOT_DISPATCHED } from './shared.js';
 import { allowsProfile, type Principal } from './auth.js';
 import type { RemoteAgentSourceValue } from './remote-protocol.js';
 
+// 同一个 Agent 的几个账号、几个窗口共用一份凭据，要够日常同时开的会话。
+export const SESSIONS_PER_AGENT = 64;
 export const AGENT_HEARTBEAT_MS = 10000;
 export const AGENT_SESSION_TTL_MS = 35000;
 const RECENT_MS = 5 * 60 * 1000;
@@ -58,7 +60,7 @@ export class AgentPresence {
     if (principal.id.startsWith('remote:')) throw new BrowserError('AGENT_SESSION_SCOPE', '远程会话由网关登记，不能冒充本地会话。', NOT_DISPATCHED);
     const key = `${principal.id}:${input.sessionId}`, current = this.sessions.get(key);
     if (current && current.owner !== input.owner) throw new BrowserError('AGENT_SESSION_CONFLICT', '此会话已绑定另一条连接。', NOT_DISPATCHED);
-    if (!current && (this.sessions.size >= 512 || [...this.sessions.values()].filter(item => item.principalId === principal.id).length >= 16)) throw new BrowserError('AGENT_SESSION_CAPACITY', '连接会话达到上限，请关闭不再使用的客户端。', NOT_DISPATCHED);
+    if (!current && (this.sessions.size >= 512 || [...this.sessions.values()].filter(item => item.principalId === principal.id).length >= SESSIONS_PER_AGENT)) throw new BrowserError('AGENT_SESSION_CAPACITY', '连接会话达到上限，请关闭不再使用的客户端。', NOT_DISPATCHED);
     this.sessions.set(key, { ...input, principalId: principal.id, touched: this.now(), started: current?.started ?? this.now(), ...(current?.used ? { used: current.used } : {}), ...metadata });
     return { registered: true, sessionId: input.sessionId, heartbeatMs: AGENT_HEARTBEAT_MS, expiresAt: new Date(this.now() + AGENT_SESSION_TTL_MS).toISOString() };
   }

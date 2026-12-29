@@ -334,6 +334,8 @@ test('recover-lock 命令行：--forget-run 校验角色，输出里有丢弃的
 
 // 历史上（beta.16–beta.21）固定 launcher 的全文，升级时只对这份已知内容做受控替换。
 const LEGACY_LAUNCHER = "import{readFile,access}from'node:fs/promises';import{spawn}from'node:child_process';import path from'node:path';import{fileURLToPath}from'node:url';\nconst home=path.dirname(fileURLToPath(import.meta.url));try{try{await access(path.join(home,'maintenance'));throw new Error('SaltedFish 正在升级，请稍后重连。');}catch(e){if(e.code!=='ENOENT')throw e;}const s=JSON.parse(await readFile(path.join(home,'active.json'),'utf8'));if(s.product!=='saltedfish-npm'||!/^\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.-]+)?$/.test(s.version))throw new Error('SaltedFish 版本标记无效');const p=spawn(process.execPath,[path.join(home,'versions',s.version,'dist/npm-cli.js'),...process.argv.slice(2),'--home',home],{stdio:'inherit',windowsHide:true});p.on('error',e=>{console.error(e.message);process.exitCode=1;});p.on('exit',(code)=>process.exit(code??1));for(const sig of['SIGTERM','SIGINT'])process.on(sig,()=>p.kill(sig));}catch(e){console.error(e.message);process.exitCode=1;}\n";
+// 0.3.41 及以前发布的上一版：另起进程运行 npm-cli.js。
+const SPAWNING_LAUNCHER = "import{readFile,access}from'node:fs/promises';import{spawn}from'node:child_process';import path from'node:path';import{fileURLToPath}from'node:url';\nconst home=path.dirname(fileURLToPath(import.meta.url));\nasync function notice(){let m;try{m=JSON.parse((await readFile(path.join(home,'maintenance'),'utf8')).replace(/^\\uFEFF/,''));}catch{}\nif(!m||typeof m!=='object')return'SaltedFish 有未完成的升级/维护事务。运行 saltedfish recover-lock 核查恢复后再重连 MCP；saltedfish status 可查看详情。';\nlet up=false;try{process.kill(m.pid,0);up=true;}catch(e){up=e.code==='EPERM';}\nconst detail='阶段 '+m.phase+(m.before&&m.after?'，'+m.before.version+' → '+m.after.version:'')+(m.createdAt?'，始于 '+m.createdAt:'');\nif(up&&Date.now()-Date.parse(m.createdAt)<6e5)return'SaltedFish 正在升级（'+detail+'）。请稍后重连；超过几分钟仍无变化时运行 saltedfish recover-lock 核查恢复。';\nreturn'SaltedFish 有未完成的升级/维护事务（'+detail+'），'+(up?'已长时间没有进展':'发起它的管理进程已退出')+'。运行 saltedfish recover-lock 核查恢复后再重连 MCP。';}\ntry{let pending=true;try{await access(path.join(home,'maintenance'));}catch(e){if(e.code==='ENOENT')pending=false;}if(pending)throw new Error(await notice());const s=JSON.parse(await readFile(path.join(home,'active.json'),'utf8'));if(s.product!=='saltedfish-npm'||!/^\\d+\\.\\d+\\.\\d+(?:-[0-9A-Za-z.-]+)?$/.test(s.version))throw new Error('SaltedFish 版本标记无效');const p=spawn(process.execPath,[path.join(home,'versions',s.version,'dist/npm-cli.js'),...process.argv.slice(2),'--home',home],{stdio:'inherit',windowsHide:true});p.on('error',e=>{console.error(e.message);process.exitCode=1;});p.on('exit',(code)=>process.exit(code??1));for(const sig of['SIGTERM','SIGINT'])process.on(sig,()=>p.kill(sig));}catch(e){console.error(e.message);process.exitCode=1;}\n";
 
 async function runLauncher(home: string) {
   const child = spawn(process.execPath, [path.join(home, 'launcher.mjs'), 'mcp'], { windowsHide: true, stdio: ['ignore', 'pipe', 'pipe'] });
@@ -375,9 +377,29 @@ test('固定 launcher：已知旧内容受控迁移为新文案，未知内容�
     assert.notEqual(migrated, LEGACY_LAUNCHER);
     assert.equal(await runtime.writeLauncher(home), 'current');
     assert.equal(await readFile(file, 'utf8'), migrated);
+    assert.equal(createHash('sha256').update(SPAWNING_LAUNCHER).digest('hex'), 'd140f0563d08c46c6e3cdd291cdb64a99e95b154d43544d6bf6cfc419e896a22', '夹具必须是真实的历史 launcher');
+    await writeFile(file, SPAWNING_LAUNCHER);
+    assert.equal(await runtime.writeLauncher(home), 'updated');
+    assert.equal(await readFile(file, 'utf8'), migrated);
     await writeFile(file, '// 用户改过\n');
     await assert.rejects(runtime.writeLauncher(home), /固定 launcher 内容不同/);
     assert.equal(await readFile(file, 'utf8'), '// 用户改过\n');
+  } finally { await temp.cleanup(); }
+});
+
+test('固定 launcher 在自己的进程里运行当前版本，不另起进程，参数带上安装目录', async () => {
+  const { temp, home } = await lifecycleHome();
+  try {
+    await runtime.writeLauncher(home);
+    const { version } = await runtime.active(home), dist = path.join(home, 'versions', version, 'dist');
+    await mkdir(dist, { recursive: true });
+    await writeFile(path.join(dist, '../package.json'), '{"type":"module"}');
+    await writeFile(path.join(dist, 'npm-cli.js'), 'console.error(JSON.stringify({ pid: process.pid, argv: process.argv.slice(1) }));process.exitCode = 3;');
+    const child = spawn(process.execPath, [path.join(home, 'launcher.mjs'), 'mcp'], { windowsHide: true, stdio: ['ignore', 'ignore', 'pipe'] });
+    let stderr = ''; child.stderr.on('data', chunk => stderr += chunk);
+    const code = await new Promise<number | null>(resolve => child.once('close', resolve));
+    assert.equal(code, 3, stderr);
+    assert.deepEqual(JSON.parse(stderr), { pid: child.pid, argv: [path.join(dist, 'npm-cli.js'), 'mcp', '--home', home] });
   } finally { await temp.cleanup(); }
 });
 

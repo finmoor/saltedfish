@@ -172,7 +172,13 @@ saltedfish autostart off
 
 同一系统或用户作用域共用 `saltedfish.service`。有多个独立安装时只有一个能用它；属于别的安装时，`autostart status` 会说明，本安装不会改它。更换 Node 路径后，运行 `upgrade` 或 `autostart on` 更新入口。
 
-Windows 的默认 stdio 接入会在打开 Agent 时按需启动服务，不需要此 systemd 设置；关掉 Agent 或终端，服务继续运行。HTTP 连接不会替 Agent 拉起已停止的服务。
+### Windows
+
+安装和升级默认开启：登录 Windows 后启动服务，不弹窗口。启动项叫 `SaltedFish`，在任务管理器的“启动应用”里也能关。
+
+开着时，用户级接入走 HTTP，每个 Agent 会话不再另起 node 进程；HTTP 不会替 Agent 拉起已停止的服务，停了就运行 `saltedfish start`。运行 `saltedfish autostart off` 后，接入改回 stdio，打开 Agent 时按需启动服务，每个会话常驻一个 node 进程。在任务管理器里关的，再运行一次 `saltedfish connect --refresh`。关过的，升级不会再打开。
+
+用 `--home` 另装的不默认开启。macOS 没有这项设置，一直是打开 Agent 时按需启动。
 
 ## 日常命令与管理页登录
 
@@ -270,7 +276,7 @@ saltedfish install
 
 先关闭使用 SaltedFish 的 Agent，并确认没有在途操作。需要恢复客户端原配置时，先运行 `connect --history` 和 `connect --restore ID`；文件有后续改动时恢复会拒绝覆盖，也可在客户端手动移除该连接。
 
-Linux 先运行 `saltedfish autostart off`。Windows 若注册过设置入口或可选助手，按需要运行 `saltedfish desktop unregister`、`saltedfish helper uninstall`。然后：
+先运行 `saltedfish autostart off`（macOS 不用）。Windows 若注册过设置入口或可选助手，按需要运行 `saltedfish desktop unregister`、`saltedfish helper uninstall`。然后：
 
 ```sh
 saltedfish stop

@@ -20,9 +20,10 @@ import { switchResult } from './client-connect.js';
 import { setupClients } from './client-types.js';
 import { runMcpBridge } from './mcp-bridge.js';
 import { autostartState, disableAutostart, enableAutostart, runAutostart } from './autostart.js';
+import { defaultWindowsAutostart } from './windows-autostart.js';
 import { fetchNewerRelease } from './npm-update.js';
 import { withManagementMutex } from './management-lock.js';
-import { active, dataPath, defaultHome, diagnose, ensureHome, ensureService, exists, maintenanceNotice, onLockReclaimed, readJson, recoverLock, releasePath, removeFile, renameFile, requireHome, retryFile, roles, runCore, saveActive, serviceStatus, stageRelease, startService, stopService, switchVersion, withLock, writeLauncher, VERSION, type Role } from './npm-runtime.js';
+import { active, dataPath, defaultHome, diagnose, ensureHome, ensureService, exists, maintenanceNotice, onLockReclaimed, readJson, recoverLock, releasePath, removeFile, renameFile, requireHome, retryFile, roles, runCore, runCoreHere, saveActive, serviceStatus, stageRelease, startService, stopService, switchVersion, windowsHome, withLock, writeLauncher, VERSION, type Role } from './npm-runtime.js';
 
 const packageRoot=path.resolve(path.dirname(fileURLToPath(import.meta.url)),'..');
 const help=`SaltedFish ${VERSION}
@@ -33,9 +34,10 @@ const help=`SaltedFish ${VERSION}
                                  Linux 首次安装默认监听默认路由的内网 IP，端口 18445，HTTP 不加密；Windows、macOS 默认只监听本机
                                  --local 只监听本机；--host 给私网 IP 时自动生成地址，已有安装沿用端口；公网地址需要证书
                                  --no-connect 跳过接入本机 Agent；不指定 --clients 时只接入检测到的 Agent
-                                 --autostart 开启开机自动启动；不写时终端里会问
+                                 --autostart 开启开机自动启动；不写时 Linux 在终端里会问，Windows 默认开启
   start | stop [--force] | restart [--force] | status | logs [--lines 100]
-  autostart on | off | status    Linux 开机自动启动服务（systemd）；其他系统打开 Agent 时自动启动，不用设置
+  autostart on | off | status    开机自动启动服务（Linux 用 systemd，Windows 在登录后）；macOS 打开 Agent 时自动启动，不用设置
+                                 Windows 关掉后，Agent 改回 stdio 接入，打开时再启动服务
   upgrade [--no-fetch] [--registry URL]
                                  下载最新版并切换运行版本，失败回退；--no-fetch 只切换到已装好的 npm 包
   rollback                       切回上一兼容版本
@@ -131,6 +133,18 @@ async function initializeGateway(home: string, args: string[], noStart: boolean)
   // 端口等运行环境失败保留已生成凭据；修正环境后 start，不再次 init。
   if (!noStart) await startService(home, 'gateway');
 }
+// Windows 默认装在自己的目录才默认开启；--home 另装的要用户自己开，免得抢走日常那一份的启动项。
+async function defaultAutostart(home:string){
+  if(process.platform!=='win32'||path.resolve(home).toLowerCase()!==path.resolve(windowsHome()).toLowerCase())return undefined;
+  return defaultWindowsAutostart(home).catch(error=>{console.error(`${error instanceof Error?error.message:'没能开启开机自动启动。'}Agent 打开时会自动启动服务。`);return undefined;});
+}
+// 自动启动开关变了，Windows 上已接入的 Agent 跟着换 HTTP 或 stdio。
+async function refreshTransport(home:string){
+  if(process.platform!=='win32')return;
+  const {completed,skipped}=JSON.parse(await runCore(home,'local',['connect','--refresh'],true)) as {completed:unknown[];skipped:{client:string;reason:string}[]};
+  if(completed.length)console.log('已打开的 Agent 会话要重连才生效。');
+  for(const item of skipped)console.error(`没有更新 ${item.client}：${item.reason}`);
+}
 async function askAutostart(){
   const prompt=createInterface({input:process.stdin,output:process.stdout});
   try{return !/^n/i.test((await prompt.question('开机自动启动？[Y/n] ')).trim());}finally{prompt.close();}
@@ -168,8 +182,10 @@ async function main(){
     // 监听内网时 Chrome 多半在别的电脑上，上面那个目录对它没用。
     if(network.serviceUrl&&terminal)console.log('Chrome 在别的电脑上：到管理页“浏览器”里下载扩展 ZIP，解压后加载。');
     const connecting=!noStart&&!noConnect&&connectWanted(args);
+    // 要在接入之前：开着才写 HTTP。
+    if(!noStart&&process.platform==='win32'){if(autostart)await enableAutostart(home);else await defaultAutostart(home);}
     if(connecting)await runCore(home,'local',['connect',...args]);else noArgs(args);
-    const boot=noStart?undefined:await autostartState(home);
+    const boot=noStart||process.platform==='win32'?undefined:await autostartState(home);
     if(boot==='off'&&(autostart||terminal&&await askAutostart())){const warning=await enableAutostart(home);if(warning)console.error(warning);}
     if(boot==='other'&&autostart)console.error('没有开启开机自动启动：这项设置属于这台电脑上的另一个 SaltedFish 安装。');
     // connect 的结果（接入、取消、没检测到）它自己打印过了，这里只给接下来要做的，不重复说接入。
@@ -200,7 +216,7 @@ async function main(){
     });
     console.log(JSON.stringify(result));return;
   }
-  if(command==='status'||command==='doctor') {noArgs(args);const report={product:'SaltedFish',packageVersion:VERSION,active:await active(home),home,autostart:await autostartState(home),...await diagnose(home)};
+  if(command==='status'||command==='doctor') {noArgs(args);const report={product:'SaltedFish',packageVersion:VERSION,active:await active(home),home,autostart:await autostartState(home).catch(()=>'unknown'),...await diagnose(home)};
     // 终端里给人看，管道和脚本继续拿 JSON。
     console.log(terminalOutput()?statusText(report,{address:await serviceAddressOf(home),doctor:command==='doctor'}):JSON.stringify(report,null,2));return;}
   if(command==='logs'){await logTail(home,role,args);return;}
@@ -217,11 +233,11 @@ async function main(){
     }
     // 固定 launcher 的文案随版本改进：升级时只替换历史上发布过的已知内容，用户改过的保持不动并在输出里说明。
     const outcome:{launcher?:string}={};
-    const clients=await withLock(home,async()=>{const old=await active(home);if(command==='upgrade'){if(process.stdout.isTTY&&!await exists(releasePath(home,VERSION)))console.log('正在准备新版本的运行文件…');await stageRelease(home,packageRoot);outcome.launcher=await writeLauncher(home).catch(()=>'kept');}else if(!old.previous)throw new Error('没有可回滚的上一版本。');
+    const clients=await withLock(home,async()=>{const old=await active(home);if(command==='upgrade'){if(process.stdout.isTTY&&!await exists(releasePath(home,VERSION)))console.log('正在准备新版本的运行文件…');await stageRelease(home,packageRoot);outcome.launcher=await writeLauncher(home).catch(()=>'kept');if(old.version!==VERSION)await defaultAutostart(home);}else if(!old.previous)throw new Error('没有可回滚的上一版本。');
       const config=await desktopConfig(home);
       try{if(config){await unregisterDesktopLaunch(config,{validateOnly:true});await unregisterNativeSettings(config,{validateOnly:true});await unregisterNativeSettings(config);await unregisterDesktopLaunch(config);}return await switchVersion(home,command==='upgrade'?VERSION:old.previous!);}finally{await synchronizeDesktop(home);}});
     // 终端里给人看，管道和脚本继续拿 JSON。
-    const current=await active(home),terminal=!!process.stdin.isTTY&&!!process.stdout.isTTY,boot=await autostartState(home);
+    const current=await active(home),terminal=!!process.stdin.isTTY&&!!process.stdout.isTTY,boot=await autostartState(home).catch(()=>undefined);
     console.log(terminal?switchResult(command,current,clients,outcome.launcher):JSON.stringify({home,active:current,clients,...(outcome.launcher&&outcome.launcher!=='current'?{launcher:outcome.launcher}:{})}));
     // 换过 Node 时开机入口要跟着改。
     if(boot==='on')await enableAutostart(home).catch(error=>console.error(error instanceof Error?error.message:'开机自动启动的配置没有更新。'));
@@ -236,8 +252,15 @@ async function main(){
     const state=await autostartState(home);
     if(state==='unsupported'&&process.platform!=='linux'){console.log('这台电脑打开 Agent 时会自动启动服务，不用设置。');return;}
     if(action==='status'){console.log(`开机自动启动：${{on:'开启',off:'关闭',other:'关闭（这项设置属于这台电脑上的另一个 SaltedFish 安装）',unsupported:'这台电脑没有 systemd'}[state]}`);return;}
-    if(action==='off'){await disableAutostart(home);console.log('已关闭开机自动启动，服务继续运行。');return;}
-    const warning=await enableAutostart(home);console.log(`已开启开机自动启动。${warning??''}`);return;
+    const running=(await serviceStatus(home,role)).state==='running';
+    if(action==='off'){
+      await disableAutostart(home);console.log(`已关闭开机自动启动${running?'，服务继续运行':''}。`);
+      if(running)await refreshTransport(home);else if(process.platform==='win32')console.log('服务没在运行。启动后运行 saltedfish connect --refresh，Agent 才会改回打开时自动启动服务。');
+      return;
+    }
+    const warning=await enableAutostart(home);console.log(`已开启开机自动启动。${warning??''}`);
+    if(running)await refreshTransport(home);else if(process.platform==='win32')console.log('服务没在运行。现在就要用，运行 saltedfish start。');
+    return;
   }
   if(['start','stop','restart'].includes(command)){
     const force=flag(args,'--force');noArgs(args);if(command==='start'&&force)throw new Error('start 不使用 --force。');
@@ -293,7 +316,7 @@ async function main(){
     const pending=await maintenanceNotice(home);if(pending)throw new Error(pending);
     // 几个客户端同时拉起时，后到者有界等待先到者启动完成，而不是立即失败。
     await ensureService(home,role,command==='mcp');
-    await runCore(home,role,[command,...args]);return;
+    if(command==='mcp')await runCoreHere(home,[command,...args]);else await runCore(home,role,[command,...args]);return;
   }
   throw new Error('未知命令。运行 saltedfish --help 查看用法。');
 }

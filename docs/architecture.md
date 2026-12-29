@@ -134,7 +134,7 @@ Chrome 可能保存标签组标题和组内网址，因此标题只包含 Agent 
 
 建立 MCP 连接只表示“待命”。正在执行、占用标签页或最近操作过标签页才算“使用中”；`chrome_profiles`、`chrome_tabs` 这类探测不算使用页面。
 
-stdio 适配器通过心跳登记会话，调用本身也续期；收到 EOF 后注销。HTTP 客户端若开过 GET 推送流，流断开后 2 分钟没有新请求才结束会话；从未开推送流的客户端按空闲 30 分钟处理。同一 Agent 最多有 16 个 HTTP 会话。服务可按原会话 ID 恢复传输，会话 owner 同时绑定凭据身份，不能换凭据接管别人的会话。
+stdio 适配器通过心跳登记会话，调用本身也续期；收到 EOF 后注销。HTTP 客户端若开过 GET 推送流，流断开后 2 分钟没有新请求才结束会话；从未开推送流的客户端按空闲 30 分钟处理。同一 Agent 最多有 64 个会话；会话的 GET 推送流不占并发请求名额。服务可按原会话 ID 恢复传输，会话 owner 同时绑定凭据身份，不能换凭据接管别人的会话。
 
 ### 后台标签页与弹窗
 
@@ -327,7 +327,8 @@ Windows 可选独立包自带 Node、生产依赖和 .NET 启动器，稳定入�
 - 完整配置备份只保存在受保护的数据目录，不进入日志、模型或页面响应。
 - 每次升级都会改写已接入客户端的目录版本，备份因此按配置文件轮换：写新备份前只留第一次接入前的原样和最近 5 份，总数到 100 份再从最旧的删起。各配置文件最新的一份不删（升级刷新靠它认出接过哪些客户端、用户有没有恢复过），眼下还能恢复的和读不出来的也不删；全是这几类还放不下时才拒绝写入，并给出备份文件夹的位置。
 - 支持的客户端可显式设服务级信任，默认保留原审批；不会取消客户端自身的权限机制。
-- Linux npm 的用户级接入优先使用 HTTP；项目配置不写入独立令牌，继续使用本地入口。HTTP 不能替 Agent 自动启动服务，Linux 可选 systemd 开机启动入口只在开机时拉起一次服务。
+- Linux 和开着开机启动的 Windows，npm 用户级接入使用 HTTP；项目配置不写入独立令牌，继续使用本地入口。HTTP 不能替 Agent 自动启动服务，所以 Windows 的传输跟着开机启动走：开着用 HTTP，关掉换回 stdio。开机启动（systemd 单元或当前用户的 Run 项）只拉起一次服务。
+- stdio 入口只有一个常驻进程：launcher、管理命令和 MCP 适配器依次在同一进程里加载。
 - 只支持 stdio 的客户端可用 `mcp-bridge` 转发到同机 `/mcp`。它转发 MCP 帧，不读取管理员凭据、不初始化本机服务、不重试失败 POST；初始化通知完成后才转发业务请求，退出时尝试结束 HTTP 会话。它不能绕过 `MCP_LOCAL_ONLY`。
 
 客户端配置细节见[支持的客户端](supported-clients.md)、[客户端兼容性](client-compatibility.md)和[一次信任](once-trust.md)。
@@ -357,7 +358,7 @@ Windows 可选独立包自带 Node、生产依赖和 .NET 启动器，稳定入�
 | `src/client-credentials.ts`、`src/client-permissions.ts`、`src/client-connect.ts`、`src/client-launch.ts` | 独立凭据、宿主审批规则、接入命令与启动入口 |
 | `src/mcp-bridge.ts` | 同机 stdio → HTTP MCP 帧转发 |
 | `src/npm-cli.ts`、`src/npm-runtime.ts`、`src/npm-worker.ts`、`src/npm-update.ts` | npm 管理命令、home 与版本快照、私有控制口、下载升级 |
-| `src/management-lock.ts`、`src/state-compatibility.ts`、`src/autostart.ts` | 安装互斥、只读格式探测、Linux 开机启动 |
+| `src/management-lock.ts`、`src/state-compatibility.ts`、`src/autostart.ts`、`src/windows-autostart.ts` | 安装互斥、只读格式探测、开机启动 |
 | `src/background-launch.ts`、`src/background-relay.ts` | 启动后台服务；Windows 上脱离启动它的会话 |
 | `src/extension-download.ts`、`src/zip.ts` | 生成带服务地址但不含配对密钥的扩展 ZIP |
 | `extension/background.ts`、`extension/bridge-auth.ts`、`extension/options.ts`、`extension/service-probe.ts` | 扩展身份与连接、握手、设置页、打开管理页前的连接检查 |
