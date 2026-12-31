@@ -15,6 +15,7 @@ import {CODEX_TOOL_SCHEMA_MAX_BYTES} from '../src/client-config.js';
 import {ensureHome,runningRecord,serviceStatus} from '../src/npm-runtime.js';
 import {projectDir,type Config} from '../src/config.js';
 import {freePort,testDirectory,fakeProfile} from './helpers.js';
+import {windowsSystemFile} from '../src/background-launch.js';
 import {windowsDesktopRegistry} from '../src/desktop-registration.js';
 import {unregisterNativeSettings,unpackedExtensionOrigin} from '../src/native-settings-registration.js';
 
@@ -51,6 +52,7 @@ test('npm 分发在独立前缀真实安装，本机/网关/升级/一次信任�
     if(!allowFailure)assert.equal(code,0,stderr||stdout);return {code,stdout,stderr};
   }
   const status=async()=>JSON.parse((await command(['status'])).stdout);
+  const schtasks=(...args:string[])=>exec(windowsSystemFile('schtasks.exe'),[...args,'/TN','SaltedFish-Test-'+autostartRegistryRoot.slice(-32)],{windowsHide:true}),autostartTaskExists=()=>schtasks('/Query').then(()=>true,()=>false);
   async function nativeState(scopeHome=home,enabled=true,extra?:string){
     const dataDir=path.join(scopeHome,'data/local'),folder=path.join(dataDir,'native-settings');if(process.platform!=='win32'){assert.equal(await exists(path.join(folder,'registration.json')),false);return;}
     const config=await json(path.join(dataDir,'config.json')),key=nativeRegistryRoot+'\\com.saltedfish.settings.p'+config.port,tree=await windowsDesktopRegistry('native').read(key);
@@ -100,7 +102,11 @@ test('npm 分发在独立前缀真实安装，本机/网关/升级/一次信任�
         // --home 另装的不默认开；打开后已接入的 Agent 换成 HTTP，关掉换回 launcher。
         assert.equal((await status()).autostart,'off');await command(['autostart','on']);assert.equal((await status()).autostart,'on');
         const server=parseCodex(await readFile(codex,'utf8')).mcp_servers['saltedfish'];assert.equal(server.url,`http://127.0.0.1:${config.port}/mcp`);assert.match(server.http_headers.Authorization,/^Bearer /);assert.equal(server.args,undefined);assert.equal(server.default_tools_approval_mode,'approve');
-        await command(['autostart','off']);assert.equal((await status()).autostart,'off');assert.deepEqual(parseCodex(await readFile(codex,'utf8')).mcp_servers['saltedfish'].args,[path.join(home,'launcher.mjs'),'mcp']);
+        // 服务意外退出：计划任务跑的就是这条命令。
+        assert.match((await command(['autostart','status'])).stdout,/自动恢复：开启/);const crashedPid=(await status()).services[0].pid;process.kill(crashedPid);
+        for(let i=0;i<50&&(await status()).services[0].state!=='crashed';i++)await new Promise(r=>setTimeout(r,100));
+        await command(['autostart','run'],false,path.join(home,'launcher.mjs'));const revived=(await status()).services[0];assert.equal(revived.state,'running');assert.notEqual(revived.pid,crashedPid);initialPid=revived.pid;
+        await command(['autostart','off']);assert.equal((await status()).autostart,'off');assert.equal(await autostartTaskExists(),false);assert.deepEqual(parseCodex(await readFile(codex,'utf8')).mcp_servers['saltedfish'].args,[path.join(home,'launcher.mjs'),'mcp']);
       }
       const text=await readFile(opencode,'utf8');assert.ok(text.includes('// keep'));assert.ok(text.includes('saltedfish_*'));assert.ok(text.includes('"deny"'));clientConfigBefore=await hash(codex);clientConfigBeforeText=await readFile(codex,'utf8');
       const before=JSON.parse((await command(['connect','--history'])).stdout).changes.length;await command(['connect','--clients','codex','--config',codex,'--trust-browser']);assert.equal(JSON.parse((await command(['connect','--history'])).stdout).changes.length,before);
@@ -233,6 +239,7 @@ test('npm 分发在独立前缀真实安装，本机/网关/升级/一次信任�
     const cleanup=[];for(const role of ['local','gateway']){try{const stable=path.join(home,'launcher.mjs');if(await exists(stable))await command([...(role==='gateway'?['gateway']:[]),'stop','--force'],false,stable);}catch(e){cleanup.push(String(e));}}
     if(process.platform==='win32')try{const relative=desktopRegistryRoot.substring(5);assert.match(relative,/^Software\\SaltedFish\\Tests\\Desktop_[a-f0-9]{32}$/);await exec('powershell.exe',['-NoProfile','-NonInteractive','-Command','[Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($env:SALTEDFISH_TEST_KEY,$false)'],{windowsHide:true,env:{...process.env,SALTEDFISH_TEST_KEY:relative}});assert.equal(await desktopProductionSnapshot(),desktopBefore);report.desktopProductionRegistryPreserved=true;}catch(error){cleanup.push(String(error));}
     if(process.platform==='win32')try{for(const scopeHome of[home,path.join(root,'previous release home')]){const dataDir=path.join(scopeHome,'data/local');if(await exists(path.join(dataDir,'native-settings/registration.json'))){const saved=await json(path.join(dataDir,'native-settings/registration.json'));assert.equal(saved.registryRoot,nativeRegistryRoot);await unregisterNativeSettings({dataDir,port:saved.port});await nativeState(scopeHome,false);}}const relative=nativeRegistryRoot.substring(5);assert.match(relative,/^Software\\SaltedFish\\Tests\\Native_[a-f0-9]{32}$/);await exec('powershell.exe',['-NoProfile','-NonInteractive','-Command','[Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($env:SALTEDFISH_TEST_KEY,$false)'],{windowsHide:true,env:{...process.env,SALTEDFISH_TEST_KEY:relative}});assert.equal(await nativeProductionSnapshot(),nativeBefore);report.nativeProductionRegistryPreserved=true;}catch(error){cleanup.push(String(error));}
+    if(process.platform==='win32')try{if(await autostartTaskExists())await schtasks('/Delete','/F');}catch(error){cleanup.push(String(error));}
     if(process.platform==='win32')try{const relative=autostartRegistryRoot.substring(5);assert.match(relative,/^Software\\SaltedFish\\Tests\\Autostart_[a-f0-9]{32}$/);await exec('powershell.exe',['-NoProfile','-NonInteractive','-Command','[Microsoft.Win32.Registry]::CurrentUser.DeleteSubKeyTree($env:SALTEDFISH_TEST_KEY,$false)'],{windowsHide:true,env:{...process.env,SALTEDFISH_TEST_KEY:relative}});}catch(error){cleanup.push(String(error));}
     report.cleanupErrors=cleanup;if(cleanup.length)report.passed=false;
     await mkdir(path.join(projectDir,'.local/verification'),{recursive:true});await writeFile(path.join(projectDir,`.local/verification/npm-${process.platform}-${baseVersion}.json`),JSON.stringify(report,null,2));

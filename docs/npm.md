@@ -1,6 +1,6 @@
 # 安装与运维指南
 
-SaltedFish 由一个服务和 Chrome 扩展组成。Agent 通过 MCP 调用本机的服务，扩展连接服务，也可以同时连几台电脑上的。当前服务、npm 包和扩展版本均为 `0.3.42`。
+SaltedFish 由一个服务和 Chrome 扩展组成。Agent 通过 MCP 调用本机的服务，扩展连接服务，也可以同时连几台电脑上的。当前服务、npm 包和扩展版本均为 `0.3.43`。
 
 ## 系统要求
 
@@ -176,7 +176,9 @@ saltedfish autostart off
 
 安装和升级默认开启：登录 Windows 后启动服务，不弹窗口。启动项叫 `SaltedFish`，在任务管理器的“启动应用”里也能关。
 
-开着时，用户级接入走 HTTP，每个 Agent 会话不再另起 node 进程；HTTP 不会替 Agent 拉起已停止的服务，停了就运行 `saltedfish start`。运行 `saltedfish autostart off` 后，接入改回 stdio，打开 Agent 时按需启动服务，每个会话常驻一个 node 进程。在任务管理器里关的，再运行一次 `saltedfish connect --refresh`。关过的，升级不会再打开。
+开着时还有一个同名的计划任务，每 3 分钟检查一次，服务意外退出就重新启动，并在日志里记一行；`saltedfish stop` 停的不拉起。进程还在但没响应时不强杀，看 `saltedfish status` 的提示处理。`autostart status` 会显示自动恢复是否开启；在“任务计划程序”里禁用后，升级不会再打开。
+
+开着时，用户级接入走 HTTP，每个 Agent 会话不再另起 node 进程；HTTP 不会替 Agent 拉起服务，自己停的要运行 `saltedfish start`。运行 `saltedfish autostart off` 后，接入改回 stdio，打开 Agent 时按需启动服务，每个会话常驻一个 node 进程。在任务管理器里关的，再运行一次 `saltedfish connect --refresh`。关过的，升级不会再打开。
 
 用 `--home` 另装的不默认开启。macOS 没有这项设置，一直是打开 Agent 时按需启动。
 
@@ -266,7 +268,7 @@ saltedfish recover-lock
 从 [GitHub Releases](https://github.com/finmoor/saltedfish/releases) 下载 TGZ（页面上每个文件都标着 SHA256，可以先核对）后：
 
 ```sh
-npm install -g ./saltedfish-0.3.42.tgz
+npm install -g ./saltedfish-0.3.43.tgz
 saltedfish install
 ```
 

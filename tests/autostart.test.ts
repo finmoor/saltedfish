@@ -1,9 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { randomBytes, randomUUID } from 'node:crypto';
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import path from 'node:path';
 import { autostartState, autostartUnit, disableAutostart, enableAutostart, runAutostart, type AutostartHost } from '../src/autostart.js';
-import { stopPath } from '../src/npm-runtime.js';
+import { serviceStatus, stopPath } from '../src/npm-runtime.js';
 import { testDirectory } from './helpers.js';
 
 const UNIT = 'saltedfish.service';
@@ -82,15 +85,35 @@ test('没有 systemd 时说清楚，不写文件', () => host(async ({ fake, cal
 test('开机启动：用户停过就不起来，网络没好就多试', async () => {
   const temp = await testDirectory();
   try {
-    const home = temp.directory; await mkdir(path.join(home, 'run'));
+    const home = temp.directory, enabled = async () => true; await mkdir(path.join(home, 'run'));
     let attempts = 0;
-    await runAutostart(home, async () => { if (++attempts < 3) throw new Error('EADDRNOTAVAIL'); }, 1);
+    await runAutostart(home, { start: async () => { if (++attempts < 3) throw new Error('EADDRNOTAVAIL'); }, enabled, wait: 1 });
     assert.equal(attempts, 3);
     attempts = 0;
-    await assert.rejects(runAutostart(home, async () => { attempts++; throw new Error('EADDRNOTAVAIL'); }, 1), /EADDRNOTAVAIL/);
+    await assert.rejects(runAutostart(home, { start: async () => { attempts++; throw new Error('EADDRNOTAVAIL'); }, enabled, wait: 1 }), /EADDRNOTAVAIL/);
     assert.equal(attempts, 12, '一直失败时不无限等，单元显示失败');
     await writeFile(stopPath(home, 'local'), 'now'); attempts = 0;
-    await runAutostart(home, async () => { attempts++; }, 1);
+    await runAutostart(home, { start: async () => { attempts++; }, enabled, wait: 1 });
     assert.equal(attempts, 0);
+  } finally { await temp.cleanup(); }
+});
+
+test('定时检查：在跑的不碰，关了开机启动的不拉起，崩了的拉起并写进日志', async () => {
+  const temp = await testDirectory();
+  try {
+    const home = temp.directory, log = path.join(home, 'logs', 'local.log'); await mkdir(path.join(home, 'run')); await mkdir(path.join(home, 'logs'));
+    let starts = 0; const start = async () => { starts++; };
+    await runAutostart(home, { start, enabled: async () => false }); assert.equal(starts, 0); await assert.rejects(readFile(log), { code: 'ENOENT' });
+    // 记录里的进程已经不在：崩溃。
+    const record = { home, role: 'local', version: '0.0.0', pid: 2 ** 22 - 4, port: 65000, token: randomBytes(32).toString('hex'), instanceId: randomUUID(), startedAt: new Date().toISOString() };
+    await writeFile(path.join(home, 'run', 'local.json'), JSON.stringify(record));
+    assert.equal((await serviceStatus(home, 'local')).state, 'crashed');
+    await runAutostart(home, { start, enabled: async () => true }); assert.equal(starts, 1); assert.match(await readFile(log, 'utf8'), /已自动启动/);
+    const server = createServer((_request, response) => response.setHeader('content-type', 'application/json').end(JSON.stringify({ instanceId: record.instanceId, home, role: 'local' })));
+    await new Promise<void>(resolve => server.listen(0, '127.0.0.1', resolve));
+    try {
+      await writeFile(path.join(home, 'run', 'local.json'), JSON.stringify({ ...record, port: (server.address() as AddressInfo).port }));
+      await runAutostart(home, { start, enabled: async () => { throw new Error('在跑时不该去读注册表'); } }); assert.equal(starts, 1);
+    } finally { server.close(); }
   } finally { await temp.cleanup(); }
 });

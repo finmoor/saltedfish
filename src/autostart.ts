@@ -1,8 +1,8 @@
 import { execFile } from 'node:child_process';
-import { mkdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { appendFile, mkdir, readFile, rm, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
-import { ensureService, exists, pause, stopPath } from './npm-runtime.js';
+import { ensureService, exists, pause, serviceStatus, stopPath } from './npm-runtime.js';
 import { disableWindowsAutostart, enableWindowsAutostart, windowsAutostartState } from './windows-autostart.js';
 
 const UNIT = 'saltedfish.service';
@@ -49,7 +49,7 @@ export async function autostartState(home: string, host?: AutostartHost) {
   return await host.systemctl('is-enabled', UNIT).then(output => output.trim() === 'enabled', () => false) ? 'on' as const : 'off' as const;
 }
 export async function enableAutostart(home: string, host?: AutostartHost) {
-  if (!host && process.platform === 'win32') { await enableWindowsAutostart(home); return undefined; }
+  if (!host && process.platform === 'win32') return enableWindowsAutostart(home);
   host ??= autostartHost();
   if (!await host.supported()) throw new Error('这台电脑没有 systemd，要开机启动就把 saltedfish start 加到自己的启动脚本里。');
   const { file, current } = await installedUnit(home, host), unit = autostartUnit(home, host);
@@ -71,10 +71,18 @@ export async function disableAutostart(home: string, host?: AutostartHost) {
   await rm(file, { force: true });
   await host.systemctl('daemon-reload');
 }
+// Windows 的计划任务定时跑同一条命令：Run 项被任务管理器关掉时，它也不该把服务拉起来。读不了注册表就当开着。
+const stillEnabled = async (home: string) => process.platform !== 'win32' || await windowsAutostartState(home).then(state => state === 'on', () => true);
 // 用户停过服务就不再自己起来。开机时网络可能还没好，监听地址不存在会启动失败，多试一会。
-export async function runAutostart(home: string, start: typeof ensureService = ensureService, wait = 5000) {
+export async function runAutostart(home: string, { start = ensureService, enabled = () => stillEnabled(home), wait = 5000 }: { start?: typeof ensureService; enabled?: () => Promise<boolean>; wait?: number } = {}) {
+  const { state, hint } = await serviceStatus(home, 'local');
+  if (state === 'running' || await exists(stopPath(home, 'local')) || !await enabled()) return;
+  // 进程还在、只是没响应：不强杀，重试也没用。
+  if (state === 'unreachable') throw new Error(hint);
+  // 启动项和计划任务都没有窗口，结果写进服务日志。
+  const log = (message: string) => appendFile(path.join(home, 'logs', 'local.log'), `${new Date().toISOString()} ${message}\n`, { mode: 0o600 }).catch(() => {});
   for (let attempt = 1; !await exists(stopPath(home, 'local')); attempt++) {
-    try { await start(home, 'local', true); return; }
-    catch (error) { if (attempt >= 12) throw error; await pause(wait); }
+    try { await start(home, 'local', true); await log('服务没在运行，已自动启动。'); return; }
+    catch (error) { if (attempt >= 12) { await log(`自动启动失败：${error instanceof Error ? error.message : error}`); throw error; } await pause(wait); }
   }
 }
